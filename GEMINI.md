@@ -1,6 +1,13 @@
 # HoloMedAI — Antigravity IDE Rules
 
-All canonical architecture, UDP `5052`/`5053` schemas, 1-Euro/PCA/RK4/Shoelace math invariants, and Git safety rules are defined in [AGENTS.md](./AGENTS.md). Follow [AGENTS.md](./AGENTS.md) strictly alongside these IDE checks.
+All canonical architecture, UDP `5052`/`5053` schemas, and verification gates are defined in [AGENTS.md](./AGENTS.md) alongside the 5 domain rulebooks:
+- [.agent/rules/MATH.md](./.agent/rules/MATH.md)
+- [.agent/rules/PHYSICS.md](./.agent/rules/PHYSICS.md)
+- [.agent/rules/CHEM.md](./.agent/rules/CHEM.md)
+- [.agent/rules/PSYCHOLOGY.md](./.agent/rules/PSYCHOLOGY.md)
+- [.agent/rules/SECURITY.md](./.agent/rules/SECURITY.md)
+
+Follow [AGENTS.md](./AGENTS.md) and `.agent/rules/*.md` strictly alongside these IDE checks.
 
 ## Core Safeguards
 - **No Unrequested Scene/UI Changes:** Do NOT create Canvas/HUD objects or hand-edit `HoloMedAI/Assets/Scenes/SampleScene.unity` YAML.

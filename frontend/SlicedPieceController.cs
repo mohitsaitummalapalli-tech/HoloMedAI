@@ -339,6 +339,7 @@ namespace HoloMedAI.Anatomy
         /// </summary>
         public void GrabPieceAtViewport(float normX, float normY)
         {
+            if (!IsFinite(normX) || !IsFinite(normY)) return;
             Camera cam = ResolveCamera();
             if (cam == null) return;
 
@@ -371,7 +372,7 @@ namespace HoloMedAI.Anatomy
         /// </summary>
         public void DragGrabbedPieceToViewport(float normX, float normY)
         {
-            if (!handGrabActive || selectedPiece == null) return;
+            if (!handGrabActive || selectedPiece == null || !IsFinite(normX) || !IsFinite(normY)) return;
 
             Camera cam = ResolveCamera();
             if (cam == null) return;
@@ -410,7 +411,7 @@ namespace HoloMedAI.Anatomy
         public void ScaleSelectedPiece(float delta, float speed = 1f)
         {
             if (!HasSelection) return;
-            if (float.IsNaN(delta) || float.IsInfinity(delta)) return;
+            if (!IsFinite(delta) || !IsFinite(speed)) return;
 
             Vector3 newScale = selectedPiece.localScale + Vector3.one * (delta * speed);
             float clamped = Mathf.Clamp(newScale.x, minPieceScale, maxPieceScale);
@@ -593,26 +594,35 @@ namespace HoloMedAI.Anatomy
             // 2. Frame-rate-independent exponential Quaternion SLERP rotation damping (hand & mouse)
             if (hasRotTarget && rotTargetTransform != null)
             {
-                float rotAlpha = 1f - Mathf.Exp(-Mathf.Max(1f, rotationSmoothSpeed) * Time.deltaTime);
-                rotTargetTransform.rotation = Quaternion.Slerp(rotTargetTransform.rotation, targetWorldRotation, rotAlpha);
-
-                if (rotTargetTransform == ResolveWholeHeartTarget())
+                if (!IsFinite(targetWorldRotation))
                 {
-                    ModelRotator rotator = rotTargetTransform.GetComponent<ModelRotator>() ?? ModelRotator.Instance;
-                    rotator?.SyncTargetToTransform();
-                }
-
-                if (Quaternion.Angle(rotTargetTransform.rotation, targetWorldRotation) < 0.02f)
-                {
-                    rotTargetTransform.rotation = targetWorldRotation;
                     hasRotTarget = false;
+                }
+                else
+                {
+                    float rotAlpha = 1f - Mathf.Exp(-Mathf.Max(1f, rotationSmoothSpeed) * Time.deltaTime);
+                    rotTargetTransform.rotation = Quaternion.Normalize(
+                        Quaternion.Slerp(rotTargetTransform.rotation, targetWorldRotation, rotAlpha)
+                    );
+
+                    if (rotTargetTransform == ResolveWholeHeartTarget())
+                    {
+                        ModelRotator rotator = rotTargetTransform.GetComponent<ModelRotator>() ?? ModelRotator.Instance;
+                        rotator?.SyncTargetToTransform();
+                    }
+
+                    if (Quaternion.Angle(rotTargetTransform.rotation, targetWorldRotation) < 0.02f)
+                    {
+                        rotTargetTransform.rotation = Quaternion.Normalize(targetWorldRotation);
+                        hasRotTarget = false;
+                    }
                 }
             }
         }
 
         private void QueueCameraSpaceRotation(Transform target, float yawDeg, float pitchDeg)
         {
-            if (target == null) return;
+            if (target == null || !IsFinite(yawDeg) || !IsFinite(pitchDeg)) return;
             Camera cam = ResolveCamera();
             Vector3 upAxis = cam != null ? cam.transform.up : Vector3.up;
             Vector3 rightAxis = cam != null ? cam.transform.right : Vector3.right;
@@ -620,13 +630,16 @@ namespace HoloMedAI.Anatomy
             if (!hasRotTarget || rotTargetTransform != target)
             {
                 rotTargetTransform = target;
-                targetWorldRotation = target.rotation;
+                targetWorldRotation = Quaternion.Normalize(target.rotation);
                 hasRotTarget = true;
             }
 
             Quaternion deltaRot = Quaternion.AngleAxis(yawDeg, upAxis) * Quaternion.AngleAxis(pitchDeg, rightAxis);
-            targetWorldRotation = (deltaRot * targetWorldRotation).normalized;
+            targetWorldRotation = Quaternion.Normalize(deltaRot * targetWorldRotation);
         }
+
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Quaternion q) => IsFinite(q.x) && IsFinite(q.y) && IsFinite(q.z) && IsFinite(q.w);
 
         private void ApplyPieceVisibilityAndHighlight()
         {

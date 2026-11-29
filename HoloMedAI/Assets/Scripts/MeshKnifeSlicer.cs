@@ -200,6 +200,8 @@ namespace HoloMedAI.Anatomy
                 return;
             }
 
+            if (!IsFinite(normX) || !IsFinite(normY)) return;
+
             float cx = Mathf.Clamp01(normX);
             float cy = Mathf.Clamp01(normY);
             Vector2 currentNorm = new Vector2(cx, cy);
@@ -276,6 +278,17 @@ namespace HoloMedAI.Anatomy
         /// </summary>
         public bool SliceByViewportLine(float startX, float startY, float endX, float endY)
         {
+            if (!IsFinite(startX) || !IsFinite(startY) || !IsFinite(endX) || !IsFinite(endY))
+            {
+                ClearTrailAndCursorImmediate();
+                return false;
+            }
+
+            startX = Mathf.Clamp01(startX);
+            startY = Mathf.Clamp01(startY);
+            endX = Mathf.Clamp01(endX);
+            endY = Mathf.Clamp01(endY);
+
             Camera cam = ResolveCamera();
             if (cam == null) return false;
 
@@ -319,6 +332,11 @@ namespace HoloMedAI.Anatomy
         /// </summary>
         public bool SliceByWorldPlane(Vector3 worldPlanePoint, Vector3 worldPlaneNormal)
         {
+            if (!IsFinite(worldPlanePoint) || !IsFinite(worldPlaneNormal) || worldPlaneNormal.sqrMagnitude < 1e-8f)
+            {
+                return false;
+            }
+
             if (resetCoroutine != null)
             {
                 StopCoroutine(resetCoroutine);
@@ -1882,6 +1900,10 @@ namespace HoloMedAI.Anatomy
             try { return Input.GetMouseButtonUp(0); }
             catch { return false; }
         }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
 
         private static Vector2 GetMouseTopDownNormalized()
         {

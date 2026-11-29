@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions — HoloMedAI
 
-Follow [AGENTS.md](../AGENTS.md) as the authoritative engineering guide for this repository.
+Follow [AGENTS.md](../AGENTS.md) and the five domain rulebooks under `../.agent/rules/` (`MATH.md`, `PHYSICS.md`, `CHEM.md`, `PSYCHOLOGY.md`, `SECURITY.md`) as the authoritative engineering guide for this repository.
 
 ## Mandatory Rules
 - **Unity (`HoloMedAI/`):** Unity 6 URP (`6000.5.9f1`, `.NET Standard 2.1`). Never add unrequested Canvas/HUD GameObjects, never hand-edit `SampleScene.unity`, preserve namespaces and `[SerializeField]` names, and mirror every modified runtime `.cs` script into `frontend/`.

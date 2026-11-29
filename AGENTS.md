@@ -2,6 +2,14 @@
 
 This document is the single source of truth for AI coding agents, linters, and human contributors working inside the HoloMedAI repository (`git rev-parse --show-toplevel` -> `HoloMedAI/`).
 
+## Domain Rulebooks (Mandatory Reading Before Editing)
+All code changes MUST satisfy the axioms, verification loops, banned anti-patterns, and engineering schemas in:
+- **Math & Geometry:** [.agent/rules/MATH.md](./.agent/rules/MATH.md)
+- **Biophysics, Frames & URP Shaders:** [.agent/rules/PHYSICS.md](./.agent/rules/PHYSICS.md)
+- **Electrochemistry & Clinical Bounds:** [.agent/rules/CHEM.md](./.agent/rules/CHEM.md)
+- **Ergonomics & Spatial Motor HCI:** [.agent/rules/PSYCHOLOGY.md](./.agent/rules/PSYCHOLOGY.md)
+- **Local-First & IPC Security:** [.agent/rules/SECURITY.md](./.agent/rules/SECURITY.md)
+
 ---
 
 ## 1. Repository & Architecture Map

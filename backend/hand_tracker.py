@@ -255,6 +255,8 @@ class OneEuroFilter:
     def filter(self, value: float, timestamp: float) -> float:
         x = float(value)
         t = float(timestamp)
+        if not (math.isfinite(x) and math.isfinite(t)):
+            return self._x_prev if self._x_prev is not None else 0.0
         if self._t_prev is None or self._x_prev is None:
             self._x_prev = x
             self._dx_prev = 0.0
@@ -963,6 +965,8 @@ class HoloMedHandTracker:
 
     def _update_knife_swipe(self, kx: float, ky: float, current_time: float) -> None:
         """Tracks smooth 1-finger knife cursor/swipe with resting anchor + velocity trigger and emits KNIFE_TRAIL/KNIFE_CUT."""
+        if not (math.isfinite(kx) and math.isfinite(ky) and math.isfinite(current_time)):
+            return
         self.knife_active = True
 
         tip_speed = 0.0
@@ -1050,9 +1054,22 @@ class HoloMedHandTracker:
         Projects stroke extent onto the principal eigenvector oriented with raw_start -> raw_end
         so tremor perpendicular to the swipe axis does not tilt the emitted cut plane.
         """
+        if not (
+            math.isfinite(raw_start[0])
+            and math.isfinite(raw_start[1])
+            and math.isfinite(raw_end[0])
+            and math.isfinite(raw_end[1])
+        ):
+            return 0.5, 0.5, 0.5, 0.5
+
         rx = raw_end[0] - raw_start[0]
         ry = raw_end[1] - raw_start[1]
-        pts = stroke_points if len(stroke_points) >= 3 else [raw_start, raw_end]
+        finite_pts = [
+            (float(px), float(py))
+            for (px, py) in stroke_points
+            if math.isfinite(px) and math.isfinite(py)
+        ]
+        pts = finite_pts if len(finite_pts) >= 3 else [raw_start, raw_end]
         n = float(len(pts))
         mx = sum(p[0] for p in pts) / n
         my = sum(p[1] for p in pts) / n
@@ -1177,6 +1194,8 @@ class HoloMedHandTracker:
 
     def _update_grab_piece(self, gx: float, gy: float, current_time: float) -> None:
         """Streams PIECE_GRAB on pinch onset and PIECE_DRAG while holding & moving a single-hand pinch."""
+        if not (math.isfinite(gx) and math.isfinite(gy) and math.isfinite(current_time)):
+            return
         if not self.grab_piece_active:
             self.grab_piece_active = True
             self.grab_last_sent_pos = (gx, gy)

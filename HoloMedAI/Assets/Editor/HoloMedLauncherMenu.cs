@@ -112,10 +112,12 @@ namespace HoloMedAI.EditorTools
                 return;
             }
 
-            string scriptPath = Path.Combine(backendDir, scriptFileName);
-            if (!File.Exists(scriptPath))
+            string fullBackendDir = Path.GetFullPath(backendDir);
+            string scriptPath = Path.GetFullPath(Path.Combine(fullBackendDir, scriptFileName));
+            if (!scriptPath.StartsWith(fullBackendDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(scriptPath))
             {
-                Debug.LogError($"[HoloMedLauncher] Entry script not found: {scriptPath}");
+                Debug.LogError($"[HoloMedLauncher] Entry script not found or invalid path: {scriptPath}");
                 return;
             }
 
@@ -245,7 +247,8 @@ namespace HoloMedAI.EditorTools
 
         private static void TerminateProcessTree(int pid, Process processSlot, string label)
         {
-            if (pid > 0 && IsWindowsPlatform())
+            bool verifiedPythonTarget = IsProcessAlive(processSlot, out _) || IsVerifiedPythonPid(pid);
+            if (pid > 0 && verifiedPythonTarget && IsWindowsPlatform())
             {
                 try
                 {
@@ -371,6 +374,22 @@ namespace HoloMedAI.EditorTools
                 if (proc.HasExited) return false;
                 pid = proc.Id;
                 return pid > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsVerifiedPythonPid(int pid)
+        {
+            if (pid <= 0) return false;
+            try
+            {
+                using (Process target = Process.GetProcessById(pid))
+                {
+                    return !target.HasExited && LooksLikePythonProcess(target);
+                }
             }
             catch
             {
@@ -573,11 +592,29 @@ namespace HoloMedAI.EditorTools
             return score;
         }
 
+        private static bool IsSafeModuleIdentifier(string moduleName)
+        {
+            if (string.IsNullOrEmpty(moduleName)) return false;
+            for (int i = 0; i < moduleName.Length; i++)
+            {
+                char ch = moduleName[i];
+                if (!char.IsLetterOrDigit(ch) && ch != '_' && ch != '.')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         private static bool ProbePythonCandidate(string exePath, bool isPyLauncher, string requiredModule, out bool hasModule)
         {
             hasModule = false;
             try
             {
+                if (!string.IsNullOrEmpty(requiredModule) && !IsSafeModuleIdentifier(requiredModule))
+                {
+                    return false;
+                }
                 string checkCode = string.IsNullOrEmpty(requiredModule)
                     ? "import sys; print('OK')"
                     : $"import importlib.util, sys; sys.stdout.write('MOD_OK' if importlib.util.find_spec('{requiredModule}') else 'MOD_MISSING')";

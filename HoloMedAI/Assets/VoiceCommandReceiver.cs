@@ -51,9 +51,13 @@ public class VoiceCommandReceiver : MonoBehaviour
         public bool[] baseColor;
     }
 
+    private const int MaxUdpDatagramBytes = 4096;
+
     [Header("Network Configuration")]
     [Tooltip("UDP Port for Voice Commands (Default: 5053, Gestures use 5052)")]
     public int port = 5053;
+    [Tooltip("Restrict incoming voice/AI UDP datagrams strictly to loopback (127.0.0.1 / ::1).")]
+    [SerializeField] private bool loopbackOnly = true;
 
     [Header("Voice Nervous System Events")]
     public UnityEngine.Events.UnityEvent OnResetModel = new UnityEngine.Events.UnityEvent();
@@ -233,7 +237,8 @@ public class VoiceCommandReceiver : MonoBehaviour
         {
             udpClient = new UdpClient();
             udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            udpClient.Client.Bind(new IPEndPoint(IPAddress.Any, port));
+            IPAddress bindAddr = loopbackOnly ? IPAddress.Loopback : IPAddress.Any;
+            udpClient.Client.Bind(new IPEndPoint(bindAddr, port));
             IPEndPoint sender = new IPEndPoint(IPAddress.Any, 0);
 
             while (isRunning)
@@ -241,7 +246,11 @@ public class VoiceCommandReceiver : MonoBehaviour
                 try
                 {
                     byte[] data = udpClient.Receive(ref sender);
-                    if (data != null && data.Length > 0)
+                    if (loopbackOnly && (sender == null || !IPAddress.IsLoopback(sender.Address)))
+                    {
+                        continue;
+                    }
+                    if (data != null && data.Length > 0 && data.Length <= MaxUdpDatagramBytes)
                     {
                         incomingQueue.Enqueue(Encoding.UTF8.GetString(data));
                     }
@@ -263,6 +272,7 @@ public class VoiceCommandReceiver : MonoBehaviour
 
     private void ProcessCommand(string json)
     {
+        if (string.IsNullOrEmpty(json) || json.Length > MaxUdpDatagramBytes) return;
         try
         {
             VoiceCommandPayload payload = JsonUtility.FromJson<VoiceCommandPayload>(json);
@@ -381,8 +391,8 @@ public class VoiceCommandReceiver : MonoBehaviour
                     if (dicomLoader != null)
                     {
                         DICOMVolumeLoader.DICOMPayload wp = JsonUtility.FromJson<DICOMVolumeLoader.DICOMPayload>(json);
-                        if (!string.IsNullOrEmpty(wp.preset)) dicomLoader.ApplyPreset(wp.preset);
-                        else if (wp.window_width > 0) dicomLoader.SetWindowLevel(wp.window_center, wp.window_width);
+                        if (wp != null && !string.IsNullOrEmpty(wp.preset)) dicomLoader.ApplyPreset(wp.preset);
+                        else if (wp != null && IsFinite(wp.window_center) && IsFinite(wp.window_width) && wp.window_width > 0f) dicomLoader.SetWindowLevel(wp.window_center, wp.window_width);
                     }
                     break;
 
@@ -579,6 +589,8 @@ public class VoiceCommandReceiver : MonoBehaviour
             material.SetColor("_Color", color);
         }
     }
+
+    private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
     private static string Normalize(string value)
     {

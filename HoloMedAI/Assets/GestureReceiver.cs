@@ -31,9 +31,13 @@ namespace HoloMedAI.Gestures
         [Tooltip("Assign the root Transform of your 3D Anatomical Organ (e.g. Heart)")]
         [SerializeField] private Transform targetModel;
 
+        private const int MaxUdpDatagramBytes = 4096;
+
         [Header("Network Configuration")]
         [Tooltip("UDP Port matching external Python CV engine (Default: 5052)")]
         [SerializeField] private int udpPort = 5052;
+        [Tooltip("Restrict incoming UDP control packets strictly to loopback (127.0.0.1 / ::1).")]
+        [SerializeField] private bool loopbackOnly = true;
 
         [Header("Confidence & Validation")]
         [Tooltip("Minimum confidence threshold [0.0 - 1.0]. Packets below this threshold will be discarded.")]
@@ -470,7 +474,8 @@ namespace HoloMedAI.Gestures
             {
                 udpClient = new UdpClient();
                 udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                udpClient.Client.Bind(new IPEndPoint(IPAddress.Any, udpPort));
+                IPAddress bindAddress = loopbackOnly ? IPAddress.Loopback : IPAddress.Any;
+                udpClient.Client.Bind(new IPEndPoint(bindAddress, udpPort));
 
                 isListening = true;
                 udpThread = new Thread(new ThreadStart(UDPListenWorker))
@@ -480,7 +485,7 @@ namespace HoloMedAI.Gestures
                 };
                 udpThread.Start();
 
-                Log(GestureLogLevel.INFO, $"Listening for external CV gesture stream on UDP port {udpPort}. Target: '{targetModel.name}'");
+                Log(GestureLogLevel.INFO, $"Listening for external CV gesture stream on {bindAddress}:{udpPort}. Target: '{targetModel.name}'");
             }
             catch (Exception ex)
             {
@@ -500,7 +505,11 @@ namespace HoloMedAI.Gestures
                 try
                 {
                     byte[] data = udpClient.Receive(ref remoteEndPoint);
-                    if (data != null && data.Length > 0)
+                    if (loopbackOnly && (remoteEndPoint == null || !IPAddress.IsLoopback(remoteEndPoint.Address)))
+                    {
+                        continue;
+                    }
+                    if (data != null && data.Length > 0 && data.Length <= MaxUdpDatagramBytes)
                     {
                         string rawJson = Encoding.UTF8.GetString(data);
                         packetQueue.Enqueue(rawJson);
@@ -575,6 +584,10 @@ namespace HoloMedAI.Gestures
         /// </summary>
         private void ProcessIncomingPayload(string rawJson)
         {
+            if (string.IsNullOrEmpty(rawJson) || rawJson.Length > MaxUdpDatagramBytes)
+            {
+                return;
+            }
             string trimmed = rawJson.Trim();
             if (!trimmed.StartsWith("{") || !trimmed.EndsWith("}"))
             {
@@ -627,6 +640,7 @@ namespace HoloMedAI.Gestures
                     float trailY = parsedCommand.y;
                     bool trailActive = parsedCommand.active;
                     bool trailSwiping = parsedCommand.swiping;
+                    if (trailActive && (!IsFinite(trailX) || !IsFinite(trailY))) return;
                     _executionQueue.Enqueue(() =>
                     {
                         HoloMedAI.Anatomy.MeshKnifeSlicer slicer = ResolveMeshKnifeSlicer();
@@ -641,6 +655,7 @@ namespace HoloMedAI.Gestures
                     float startY = parsedCommand.start_y;
                     float endX = parsedCommand.end_x;
                     float endY = parsedCommand.end_y;
+                    if (!IsFinite(startX) || !IsFinite(startY) || !IsFinite(endX) || !IsFinite(endY)) return;
                     _executionQueue.Enqueue(() =>
                     {
                         HoloMedAI.Anatomy.MeshKnifeSlicer slicer = ResolveMeshKnifeSlicer();
@@ -654,6 +669,7 @@ namespace HoloMedAI.Gestures
                 {
                     float gx = parsedCommand.x;
                     float gy = parsedCommand.y;
+                    if (!IsFinite(gx) || !IsFinite(gy)) return;
                     _executionQueue.Enqueue(() =>
                     {
                         ResolvePieceController()?.GrabPieceAtViewport(gx, gy);
@@ -665,6 +681,7 @@ namespace HoloMedAI.Gestures
                 {
                     float gx = parsedCommand.x;
                     float gy = parsedCommand.y;
+                    if (!IsFinite(gx) || !IsFinite(gy)) return;
                     _executionQueue.Enqueue(() =>
                     {
                         ResolvePieceController()?.DragGrabbedPieceToViewport(gx, gy);
@@ -755,9 +772,8 @@ namespace HoloMedAI.Gestures
                     {
                         ExtractDeltas(trimmed, out dx, out dy);
                     }
-
-                    // Zero delta (stationary or release payload) -> freeze in place, do not rotate
-                    if (Mathf.Approximately(dx, 0f) && Mathf.Approximately(dy, 0f))
+                    // Zero or non-finite delta -> freeze in place, do not rotate
+                    if (!IsFinite(dx) || !IsFinite(dy) || (Mathf.Approximately(dx, 0f) && Mathf.Approximately(dy, 0f)))
                     {
                         return;
                     }
@@ -850,6 +866,7 @@ namespace HoloMedAI.Gestures
                     {
                         if (Mathf.Approximately(delta, 0f)) delta = -0.05f;
                     }
+                    if (!IsFinite(delta)) return;
 
                     _executionQueue.Enqueue(() =>
                     {
@@ -897,6 +914,7 @@ namespace HoloMedAI.Gestures
                     {
                         ExtractDeltas(trimmed, out dx, out dy);
                     }
+                    if (!IsFinite(dx) || !IsFinite(dy)) return;
 
                     _executionQueue.Enqueue(() =>
                     {
@@ -986,8 +1004,8 @@ namespace HoloMedAI.Gestures
                 {
                     bool shouldCollapse = cmd.StartsWith("COLLAPSE", StringComparison.OrdinalIgnoreCase);
                     float progress = -1f;
-                    if (parsedCommand.payload != null && parsedCommand.payload.value > 0f) progress = parsedCommand.payload.value;
-                    else if (parsedCommand.value > 0f) progress = parsedCommand.value;
+                    if (parsedCommand.payload != null && IsFinite(parsedCommand.payload.value) && parsedCommand.payload.value > 0f) progress = parsedCommand.payload.value;
+                    else if (IsFinite(parsedCommand.value) && parsedCommand.value > 0f) progress = parsedCommand.value;
 
                     _executionQueue.Enqueue(() =>
                     {
@@ -1081,7 +1099,7 @@ namespace HoloMedAI.Gestures
                             if (end > cursor)
                             {
                                 string token = json.Substring(cursor, end - cursor).Trim();
-                                if (float.TryParse(token, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float parsed))
+                                if (float.TryParse(token, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float parsed) && IsFinite(parsed))
                                 {
                                     matchedAnyKey = true;
                                     if (!Mathf.Approximately(parsed, 0f))
@@ -1102,6 +1120,8 @@ namespace HoloMedAI.Gestures
 
             return matchedAnyKey;
         }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         private void StopUDPListener()
         {

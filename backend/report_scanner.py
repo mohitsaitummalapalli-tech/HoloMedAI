@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 import re
 import sqlite3
@@ -69,7 +70,7 @@ def init_database(db_path: str) -> sqlite3.Connection:
         row["name"] for row in conn.execute("PRAGMA table_info(medical_reports)").fetchall()
     }
     for col_name, col_def in OPTIONAL_COLUMNS.items():
-        if col_name not in existing_cols:
+        if col_name not in existing_cols and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", col_name):
             conn.execute(f"ALTER TABLE medical_reports ADD COLUMN {col_name} {col_def}")
     conn.commit()
     return conn
@@ -168,8 +169,11 @@ def _extract_text_from_image(file_path: str) -> str:
 
     # 3. Windows local WinRT OCR fallback via PowerShell (zero external pip deps on Win10/11)
     if sys.platform.startswith("win"):
+        abs_ocr_path = os.path.realpath(file_path)
         ps_script = (
             "$ErrorActionPreference='Stop';"
+            "$targetPath = $env:HOLOMED_OCR_PATH;"
+            "if ([string]::IsNullOrWhiteSpace($targetPath) -or -not (Test-Path -LiteralPath $targetPath -PathType Leaf)) { throw 'Invalid OCR path'; };"
             "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
             "$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime];"
             "$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime];"
@@ -178,7 +182,7 @@ def _extract_text_from_image(file_path: str) -> str:
             "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.IsGenericMethod})[0];"
             "$netTask = $asTask.MakeGenericMethod($ResultType).Invoke($null, @($WinRtTask));"
             "$netTask.Wait(-1) | Out-Null; return $netTask.Result };"
-            f"$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{os.path.abspath(file_path)}')) ([Windows.Storage.StorageFile]);"
+            "$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($targetPath)) ([Windows.Storage.StorageFile]);"
             "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]);"
             "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]);"
             "$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]);"
@@ -187,12 +191,15 @@ def _extract_text_from_image(file_path: str) -> str:
             "Write-Output $res.Text"
         )
         try:
+            proc_env = dict(os.environ)
+            proc_env["HOLOMED_OCR_PATH"] = abs_ocr_path
             proc = subprocess.run(
                 ["powershell", "-NoProfile", "-Command", ps_script],
                 capture_output=True,
                 text=True,
                 timeout=12,
                 check=False,
+                env=proc_env,
             )
             if proc.returncode == 0 and proc.stdout.strip():
                 return proc.stdout.strip()
@@ -202,17 +209,25 @@ def _extract_text_from_image(file_path: str) -> str:
     return ""
 
 
-def extract_report_text(file_path: str) -> str:
-    if not file_path or not os.path.exists(file_path):
+def _validate_safe_input_path(file_path: str) -> str:
+    if not file_path or "\x00" in file_path:
+        raise ValueError("Invalid empty or malformed report file path.")
+    resolved = os.path.realpath(file_path)
+    if not os.path.isfile(resolved):
         raise FileNotFoundError(f"Report file not found: {file_path}")
+    return resolved
 
-    ext = os.path.splitext(file_path)[1].lower()
+
+def extract_report_text(file_path: str) -> str:
+    safe_path = _validate_safe_input_path(file_path)
+
+    ext = os.path.splitext(safe_path)[1].lower()
     if ext == ".pdf":
-        return _extract_text_from_pdf(file_path)
+        return _extract_text_from_pdf(safe_path)
     if ext in (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"):
-        return _extract_text_from_image(file_path)
+        return _extract_text_from_image(safe_path)
 
-    with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+    with open(safe_path, "r", encoding="utf-8", errors="ignore") as f:
         return f.read().strip()
 
 
@@ -278,7 +293,7 @@ def _extract_float(pattern: str, text: str, low: float, high: float) -> float:
         return -1.0
     try:
         val = float(m.group(1))
-        if low <= val <= high:
+        if math.isfinite(val) and low <= val <= high:
             return val
     except (ValueError, TypeError):
         pass
@@ -370,7 +385,7 @@ def parse_medical_report(raw_text: str, source_file: str) -> Dict[str, Any]:
         r"(?:Potassium|Serum\s*K\+?|K\+)\s*[:=\-]?\s*(\d+(?:\.\d+)?)\s*(?:mmol/L|mEq/L|mM)?",
         normalized_text,
         1.5,
-        9.5,
+        10.0,
     )
     ph = _extract_float(
         r"(?:Arterial\s*)?\bpH\s*[:=\-]?\s*(\d\.\d{1,2})\b",
@@ -381,14 +396,14 @@ def parse_medical_report(raw_text: str, source_file: str) -> Dict[str, Any]:
     po2_mmhg = _extract_float(
         r"(?:PaO2|pO2|PO2)\s*[:=\-]?\s*(\d{2,3}(?:\.\d+)?)\s*(?:mmHg)?",
         normalized_text,
-        20.0,
+        10.0,
         600.0,
     )
     hemoglobin_g_per_dl = _extract_float(
         r"(?:Hemoglobin|Hgb|Hb)\s*[:=\-]?\s*(\d{1,2}(?:\.\d+)?)\s*(?:g/dL|g/dl)?",
         normalized_text,
-        4.0,
-        22.0,
+        3.0,
+        24.0,
     )
 
     # Key Findings
@@ -463,11 +478,20 @@ def parse_medical_report(raw_text: str, source_file: str) -> Dict[str, Any]:
             val = llm_data.get(k)
             if isinstance(val, str) and val.strip():
                 record[k] = val.strip()[:420]
-        for k in ("bpm", "potassium_mM", "ph", "po2_mmhg", "hemoglobin_g_per_dl"):
+        llm_bounds = {
+            "bpm": (25.0, 250.0),
+            "potassium_mM": (1.5, 10.0),
+            "ph": (6.8, 7.8),
+            "po2_mmhg": (10.0, 600.0),
+            "hemoglobin_g_per_dl": (3.0, 24.0),
+        }
+        for k, (low, high) in llm_bounds.items():
             val = llm_data.get(k)
             try:
-                if val is not None and float(val) > 0:
-                    record[k] = float(val)
+                if val is not None:
+                    fval = float(val)
+                    if math.isfinite(fval) and low <= fval <= high:
+                        record[k] = fval
             except (TypeError, ValueError):
                 pass
 

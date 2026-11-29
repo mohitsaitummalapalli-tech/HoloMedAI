@@ -182,10 +182,10 @@ namespace HoloMedAI.Anatomy
 
         [Header("Blood Gases & Hematology")]
         [Range(6.8f, 7.8f)] [SerializeField] private float arterialPH = 7.40f;
-        [Range(15f, 600f)] [SerializeField] private float arterialPO2MmHg = 95.0f;
-        [Range(15f, 100f)] [SerializeField] private float venousPO2MmHg = 40.0f;
+        [Range(10f, 600f)] [SerializeField] private float arterialPO2MmHg = 95.0f;
+        [Range(10f, 100f)] [SerializeField] private float venousPO2MmHg = 40.0f;
         [Range(30f, 43f)] [SerializeField] private float bodyTempCelsius = 37.0f;
-        [Range(5f, 22f)] [SerializeField] private float hemoglobinGPerDl = 14.5f;
+        [Range(3f, 24f)] [SerializeField] private float hemoglobinGPerDl = 14.5f;
 
         [Header("Hemodynamic Rheology (Carreau-Yasuda & Aorta)")]
         [SerializeField] private float representativeShearRatePerSec = 180f;
@@ -211,7 +211,7 @@ namespace HoloMedAI.Anatomy
         public float TargetHeartRateBPM
         {
             get => targetHeartRateBPM;
-            set => targetHeartRateBPM = Mathf.Clamp(value, 30f, 220f);
+            set { if (IsFinite(value)) targetHeartRateBPM = Mathf.Clamp(value, 30f, 220f); }
         }
 
         public float HeartRateBPM => targetHeartRateBPM;
@@ -236,15 +236,21 @@ namespace HoloMedAI.Anatomy
         public Color ArterialColor { get; private set; } = new Color(0.92f, 0.06f, 0.14f, 1f);
         public Color VenousColor { get; private set; } = new Color(0.42f, 0.02f, 0.08f, 1f);
 
-        // Rheology Readouts
+        // Rheology & Clinical Abnormality Flags (CHEM.md)
         public float EffectiveViscosity_mPaS { get; private set; } = 3.7f;
         public float WomersleyAlpha { get; private set; } = 17.8f;
+        public bool IsHyperkalemic => potassiumOutMm > 5.5f;
+        public bool IsHypokalemic => potassiumOutMm < 3.5f;
+        public bool IsAcidotic => arterialPH < 7.35f;
+        public bool IsAlkalotic => arterialPH > 7.45f;
+        public bool IsHypoxic => OxygenSaturation_SO2_Percent < 90.0f || arterialPO2MmHg < 60.0f;
+        public string ClinicalStatusSummary { get; private set; } = "Normokalemic | Normal Acid-Base | Normoxic";
 
         // Inspector-accessible biochemical inputs
-        public float PotassiumOutMm { get => potassiumOutMm; set { potassiumOutMm = Mathf.Clamp(value, 1.5f, 9.5f); RecomputeBiochemistryAndRheology(); } }
-        public float ArterialPH { get => arterialPH; set { arterialPH = Mathf.Clamp(value, 6.8f, 7.8f); RecomputeBiochemistryAndRheology(); } }
-        public float ArterialPO2MmHg { get => arterialPO2MmHg; set { arterialPO2MmHg = Mathf.Clamp(value, 15f, 600f); RecomputeBiochemistryAndRheology(); } }
-        public float HemoglobinGPerDl { get => hemoglobinGPerDl; set { hemoglobinGPerDl = Mathf.Clamp(value, 5f, 22f); RecomputeBiochemistryAndRheology(); } }
+        public float PotassiumOutMm { get => potassiumOutMm; set { if (IsFinite(value)) { potassiumOutMm = Mathf.Clamp(value, 1.5f, 10.0f); RecomputeBiochemistryAndRheology(); } } }
+        public float ArterialPH { get => arterialPH; set { if (IsFinite(value)) { arterialPH = Mathf.Clamp(value, 6.8f, 7.8f); RecomputeBiochemistryAndRheology(); } } }
+        public float ArterialPO2MmHg { get => arterialPO2MmHg; set { if (IsFinite(value)) { arterialPO2MmHg = Mathf.Clamp(value, 10f, 600f); RecomputeBiochemistryAndRheology(); } } }
+        public float HemoglobinGPerDl { get => hemoglobinGPerDl; set { if (IsFinite(value)) { hemoglobinGPerDl = Mathf.Clamp(value, 3f, 24f); RecomputeBiochemistryAndRheology(); } } }
 
         private void Awake()
         {
@@ -260,8 +266,8 @@ namespace HoloMedAI.Anatomy
 #if UNITY_EDITOR
         private void OnValidate()
         {
-            targetHeartRateBPM = Mathf.Clamp(targetHeartRateBPM, 30f, 220f);
-            rk4FixedStepSec = Mathf.Clamp(rk4FixedStepSec, 0.00025f, 0.005f);
+            targetHeartRateBPM = IsFinite(targetHeartRateBPM) ? Mathf.Clamp(targetHeartRateBPM, 30f, 220f) : 72f;
+            rk4FixedStepSec = IsFinite(rk4FixedStepSec) ? Mathf.Clamp(rk4FixedStepSec, 0.00025f, 0.005f) : 0.001f;
             RecomputeBiochemistryAndRheology();
         }
 #endif
@@ -270,7 +276,9 @@ namespace HoloMedAI.Anatomy
         {
             if (pauseSimulation) return;
 
-            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            float rawDt = Time.deltaTime;
+            if (!IsFinite(rawDt) || rawDt <= 0f) return;
+            float dt = Mathf.Min(rawDt, 0.05f);
             simAccumulator += dt;
 
             float h = Mathf.Clamp(rk4FixedStepSec, 0.00025f, 0.004f);
@@ -292,7 +300,7 @@ namespace HoloMedAI.Anatomy
 
         /// <summary>
         /// Updates electrophysiology & blood-gas parameters dynamically from scanned patient reports or UI controls.
-        /// Pass negative or zero to leave a specific lab marker unchanged.
+        /// Pass negative/zero or non-finite values to leave a specific lab marker unchanged.
         /// </summary>
         public void ApplyLabValues(
             float bpm = -1f,
@@ -301,11 +309,11 @@ namespace HoloMedAI.Anatomy
             float pO2_mmHg = -1f,
             float hemoglobin_gPerdL = -1f)
         {
-            if (bpm > 0f) targetHeartRateBPM = Mathf.Clamp(bpm, 30f, 220f);
-            if (potassium_mM > 0f) potassiumOutMm = Mathf.Clamp(potassium_mM, 1.5f, 9.5f);
-            if (pH > 0f) arterialPH = Mathf.Clamp(pH, 6.8f, 7.8f);
-            if (pO2_mmHg > 0f) arterialPO2MmHg = Mathf.Clamp(pO2_mmHg, 15f, 600f);
-            if (hemoglobin_gPerdL > 0f) hemoglobinGPerDl = Mathf.Clamp(hemoglobin_gPerdL, 5f, 22f);
+            if (IsFinite(bpm) && bpm > 0f) targetHeartRateBPM = Mathf.Clamp(bpm, 30f, 220f);
+            if (IsFinite(potassium_mM) && potassium_mM > 0f) potassiumOutMm = Mathf.Clamp(potassium_mM, 1.5f, 10.0f);
+            if (IsFinite(pH) && pH > 0f) arterialPH = Mathf.Clamp(pH, 6.8f, 7.8f);
+            if (IsFinite(pO2_mmHg) && pO2_mmHg > 0f) arterialPO2MmHg = Mathf.Clamp(pO2_mmHg, 10f, 600f);
+            if (IsFinite(hemoglobin_gPerdL) && hemoglobin_gPerdL > 0f) hemoglobinGPerDl = Mathf.Clamp(hemoglobin_gPerdL, 3f, 24f);
 
             RecomputeBiochemistryAndRheology();
         }
@@ -490,28 +498,47 @@ namespace HoloMedAI.Anatomy
             aoP = pWindkesselMmHg + qAo * rcSafe;
         }
 
+        public static double CalculateNernstPotentialMv(double concOutMm, double concInMm, int valenceZ, double tempCelsius = 37.0)
+        {
+            if (valenceZ == 0 || !IsFinite(concOutMm) || !IsFinite(concInMm) || !IsFinite(tempCelsius)) return 0.0;
+            const double gasR = 8.3144626;
+            const double faradayF = 96485.33212;
+            double tempKelvin = 273.15 + ClampDouble(tempCelsius, 30.0, 43.0);
+            double safeOut = Math.Max(1e-4, concOutMm);
+            double safeIn = Math.Max(1e-4, concInMm);
+            return ((gasR * tempKelvin) / (valenceZ * faradayF)) * 1000.0 * Math.Log(safeOut / safeIn);
+        }
+
         /// <summary>
         /// Evaluates Nernst reversal potentials, GHK Vm, Hill-Bohr S_O2, Beer-Lambert optical blood colors,
-        /// Carreau-Yasuda effective blood viscosity, and ascending aortic Womersley number.
+        /// Carreau-Yasuda effective blood viscosity, ascending aortic Womersley number, and clinical flags.
         /// </summary>
         public void RecomputeBiochemistryAndRheology()
         {
             const double gasR = 8.3144626;
             const double faradayF = 96485.33212;
+
+            bodyTempCelsius = IsFinite(bodyTempCelsius) ? Mathf.Clamp(bodyTempCelsius, 30f, 43f) : 37f;
+            arterialPH = IsFinite(arterialPH) ? Mathf.Clamp(arterialPH, 6.8f, 7.8f) : 7.40f;
+            arterialPO2MmHg = IsFinite(arterialPO2MmHg) ? Mathf.Clamp(arterialPO2MmHg, 10f, 600f) : 95f;
+            venousPO2MmHg = IsFinite(venousPO2MmHg) ? Mathf.Clamp(venousPO2MmHg, 10f, 100f) : 40f;
+            hemoglobinGPerDl = IsFinite(hemoglobinGPerDl) ? Mathf.Clamp(hemoglobinGPerDl, 3f, 24f) : 14.5f;
+            potassiumOutMm = IsFinite(potassiumOutMm) ? Mathf.Clamp(potassiumOutMm, 1.5f, 10.0f) : 4.0f;
+
             double tempKelvin = 273.15 + bodyTempCelsius;
             double rtOverF_mV = (gasR * tempKelvin / faradayF) * 1000.0;
 
-            // 1. Nernst reversal potentials (mV)
-            double kOut = Math.Max(0.1, potassiumOutMm);
-            double kIn = Math.Max(1.0, potassiumInMm);
-            double naOut = Math.Max(1.0, sodiumOutMm);
-            double naIn = Math.Max(0.5, sodiumInMm);
-            double clOut = Math.Max(1.0, chlorideOutMm);
-            double clIn = Math.Max(0.5, chlorideInMm);
+            // 1. Nernst reversal potentials (mV) with exact valence z (+1 for K+/Na+, -1 for Cl-)
+            double kOut = IsFinite(potassiumOutMm) ? Math.Max(0.1, potassiumOutMm) : 4.0;
+            double kIn = IsFinite(potassiumInMm) ? Math.Max(1.0, potassiumInMm) : 140.0;
+            double naOut = IsFinite(sodiumOutMm) ? Math.Max(1.0, sodiumOutMm) : 140.0;
+            double naIn = IsFinite(sodiumInMm) ? Math.Max(0.5, sodiumInMm) : 12.0;
+            double clOut = IsFinite(chlorideOutMm) ? Math.Max(1.0, chlorideOutMm) : 104.0;
+            double clIn = IsFinite(chlorideInMm) ? Math.Max(0.5, chlorideInMm) : 10.0;
 
-            NernstPotassium_mV = (float)(rtOverF_mV * Math.Log(kOut / kIn));
-            NernstSodium_mV = (float)(rtOverF_mV * Math.Log(naOut / naIn));
-            NernstChloride_mV = (float)(-rtOverF_mV * Math.Log(clOut / clIn));
+            NernstPotassium_mV = (float)CalculateNernstPotentialMv(kOut, kIn, +1, bodyTempCelsius);
+            NernstSodium_mV = (float)CalculateNernstPotentialMv(naOut, naIn, +1, bodyTempCelsius);
+            NernstChloride_mV = (float)CalculateNernstPotentialMv(clOut, clIn, -1, bodyTempCelsius);
 
             // 2. Goldman-Hodgkin-Katz (GHK) resting potential (P_K : P_Na : P_Cl = 1.0 : 0.025 : 0.40)
             const double pk = 1.0;
@@ -534,12 +561,19 @@ namespace HoloMedAI.Anatomy
             VenousColor = ComputeBeerLambertBloodColor(satVenous, hemoglobinGPerDl);
 
             // 5. Carreau-Yasuda non-Newtonian blood viscosity & Womersley number
-            float shear = Mathf.Max(0.1f, representativeShearRatePerSec);
+            float shear = IsFinite(representativeShearRatePerSec) ? Mathf.Max(0.1f, representativeShearRatePerSec) : 180f;
             float muPaS = EvaluateCarreauYasudaViscosity(shear, hemoglobinGPerDl);
             EffectiveViscosity_mPaS = muPaS * 1000.0f;
 
+            float safeRadius = IsFinite(aorticRadiusMeters) ? Mathf.Max(0.001f, aorticRadiusMeters) : 0.012f;
+            float safeDensity = IsFinite(bloodDensityKgPerM3) ? Mathf.Max(100f, bloodDensityKgPerM3) : 1060f;
             float omega = 2.0f * Mathf.PI * Mathf.Max(30f, targetHeartRateBPM) / 60.0f;
-            WomersleyAlpha = aorticRadiusMeters * Mathf.Sqrt((omega * bloodDensityKgPerM3) / Mathf.Max(1e-4f, muPaS));
+            WomersleyAlpha = safeRadius * Mathf.Sqrt((omega * safeDensity) / Mathf.Max(1e-4f, muPaS));
+
+            string kFlag = IsHyperkalemic ? "Hyperkalemia" : (IsHypokalemic ? "Hypokalemia" : "Normokalemic");
+            string phFlag = IsAcidotic ? "Acidosis" : (IsAlkalotic ? "Alkalosis" : "Normal Acid-Base");
+            string o2Flag = IsHypoxic ? "Hypoxia" : "Normoxic";
+            ClinicalStatusSummary = $"{kFlag} | {phFlag} | {o2Flag}";
         }
 
         /// <summary>
@@ -607,15 +641,20 @@ namespace HoloMedAI.Anatomy
             return muInf + (muZero - muInf) * Mathf.Pow(term, (n - 1.0f) / a);
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
         private static double ClampDouble(double v, double min, double max)
         {
+            if (!IsFinite(v)) return min;
             if (v < min) return min;
             return v > max ? max : v;
         }
 
         private static double smoothstepDouble(double edge0, double edge1, double x)
         {
-            double t = ClampDouble((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+            double span = Math.Max(1e-9, edge1 - edge0);
+            double t = ClampDouble((x - edge0) / span, 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
         }
     }

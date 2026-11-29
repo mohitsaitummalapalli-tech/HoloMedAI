@@ -1,6 +1,11 @@
 # HoloMedAI — Claude Code Guide
 
-Read [AGENTS.md](./AGENTS.md) first; all architectural, math, UDP schema, shader, and parity rules live there.
+Read [AGENTS.md](./AGENTS.md) and all five domain rulebooks in `.agent/rules/` first:
+- [.agent/rules/MATH.md](./.agent/rules/MATH.md)
+- [.agent/rules/PHYSICS.md](./.agent/rules/PHYSICS.md)
+- [.agent/rules/CHEM.md](./.agent/rules/CHEM.md)
+- [.agent/rules/PSYCHOLOGY.md](./.agent/rules/PSYCHOLOGY.md)
+- [.agent/rules/SECURITY.md](./.agent/rules/SECURITY.md)
 
 ## Quick Constraints
 - Never add Unity Canvas/HUD UI GameObjects or hand-edit `HoloMedAI/Assets/Scenes/SampleScene.unity`.
