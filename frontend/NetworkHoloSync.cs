@@ -9,7 +9,7 @@ using UnityEngine;
 
 /// <summary>
 /// HoloMed AI - Multi-User Collaborative Telepresence & State Synchronizer
-/// File: frontend/NetworkHoloSync.cs
+/// File: Assets/NetworkHoloSync.cs
 /// 
 /// Phase 4: Multi-User Collaborative Telepresence
 /// 
@@ -101,7 +101,6 @@ public class NetworkHoloSync : MonoBehaviour
     private readonly Dictionary<string, float> activePeers = new Dictionary<string, float>();
 
     private float nextSendTime = 0f;
-    private GameObject remotePointerInstance;
 
     void Awake()
     {
@@ -238,7 +237,7 @@ public class NetworkHoloSync : MonoBehaviour
             udpBroadcaster.Send(bytes, bytes.Length, targetEP);
             totalPacketsSent++;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             // Silently catch broadcast transient errors
         }

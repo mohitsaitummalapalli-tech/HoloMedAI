@@ -10,22 +10,21 @@ over UDP to Unity (Port: 5052).
 """
 
 import argparse
-import json
 import os
-import socket
 import sys
 import tempfile
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Optional
 
 # Audio recording via sounddevice & scipy
 try:
     import sounddevice as sd
     import scipy.io.wavfile as wav
-    import numpy as np
     HAS_SD = True
 except ImportError:
+    sd = None
+    wav = None
     HAS_SD = False
 
 # Speech recognition
@@ -33,6 +32,7 @@ try:
     import speech_recognition as sr
     HAS_SR = True
 except ImportError:
+    sr = None
     HAS_SR = False
 
 from ai_orchestrator import UltronAIOrchestrator
@@ -46,14 +46,14 @@ class VoiceCommandEngine:
         self.record_duration = record_duration
         self.is_running = True
         self.orchestrator = UltronAIOrchestrator(udp_ip=self.host, udp_port=self.port)
-        self.recognizer = sr.Recognizer() if HAS_SR else None
+        self.recognizer = sr.Recognizer() if (HAS_SR and sr is not None) else None
 
         # Temp audio file path
         self.temp_wav = os.path.join(tempfile.gettempdir(), "holomed_temp_voice.wav")
 
     def record_and_transcribe(self) -> Optional[str]:
         """Records a 3.5-second audio chunk via sounddevice and transcribes it with SpeechRecognition."""
-        if not HAS_SD or not HAS_SR:
+        if not HAS_SD or not HAS_SR or sd is None or wav is None or sr is None or self.recognizer is None:
             return None
 
         try:

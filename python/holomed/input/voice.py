@@ -29,10 +29,9 @@ except ImportError:
     HAS_SPEECH_RECOGNITION = False
 
 try:
-    import pyaudio
-    HAS_PYAUDIO = True
+    import pyaudio as _pyaudio
+    HAS_PYAUDIO = _pyaudio is not None
 except ImportError:
-    pyaudio = None
     HAS_PYAUDIO = False
 
 
@@ -46,7 +45,7 @@ class VoiceListener:
 
     def __init__(
         self,
-        on_speech_detected: Optional[Callable[[str], None]] = None,
+        on_speech_detected: Optional[Callable[[str], Any]] = None,
         energy_threshold: int = 300,
         pause_threshold: float = 0.8,
         dynamic_energy_threshold: bool = True,
@@ -76,12 +75,13 @@ class VoiceListener:
         self._recognizer: Optional[Any] = None
         self._microphone: Optional[Any] = None
 
-        if HAS_SPEECH_RECOGNITION:
+        if HAS_SPEECH_RECOGNITION and sr is not None:
             try:
-                self._recognizer = sr.Recognizer()
-                self._recognizer.energy_threshold = self.energy_threshold
-                self._recognizer.pause_threshold = self.pause_threshold
-                self._recognizer.dynamic_energy_threshold = self.dynamic_energy_threshold
+                recognizer = sr.Recognizer()
+                recognizer.energy_threshold = self.energy_threshold
+                recognizer.pause_threshold = self.pause_threshold
+                recognizer.dynamic_energy_threshold = self.dynamic_energy_threshold
+                self._recognizer = recognizer
             except Exception as ex:
                 logger.warning("Could not initialize SpeechRecognition Recognizer: %s", ex)
         else:
@@ -138,7 +138,7 @@ class VoiceListener:
         """Worker loop executing on the background thread."""
         logger.info("[VoiceListener] Audio worker thread active. Listening for medical speech...")
 
-        if not HAS_SPEECH_RECOGNITION or not HAS_PYAUDIO:
+        if not HAS_SPEECH_RECOGNITION or not HAS_PYAUDIO or sr is None or self._recognizer is None:
             logger.warning(
                 "[VoiceListener] Hardware microphone requirements (SpeechRecognition/PyAudio) not fully available. "
                 "Running in standby mode. Use inject_phrase() to trigger voice intents."
@@ -147,15 +147,18 @@ class VoiceListener:
                 time.sleep(0.2)
             return
 
+        recognizer = self._recognizer
+
         # Attempt to acquire default microphone
         try:
-            self._microphone = sr.Microphone(sample_rate=self.sample_rate)
-            with self._microphone as source:
+            mic = sr.Microphone(sample_rate=self.sample_rate)
+            self._microphone = mic
+            with mic as source:
                 logger.info("[VoiceListener] Calibrating microphone for ambient room noise (1.0s)...")
-                self._recognizer.adjust_for_ambient_noise(source, duration=1.0)
+                recognizer.adjust_for_ambient_noise(source, duration=1.0)
                 logger.info(
                     "[VoiceListener] Calibration complete. Energy threshold set to %d.",
-                    self._recognizer.energy_threshold,
+                    recognizer.energy_threshold,
                 )
         except Exception as ex:
             logger.error("[VoiceListener] Failed to access microphone: %s. Entering standby mode.", ex)
@@ -166,16 +169,16 @@ class VoiceListener:
         # Continuous listening loop
         while not self._stop_event.is_set():
             try:
-                with self._microphone as source:
+                with mic as source:
                     # Listen with timeout so thread can respond to stop_event
                     try:
-                        audio = self._recognizer.listen(source, timeout=2.0, phrase_time_limit=8.0)
+                        audio = recognizer.listen(source, timeout=2.0, phrase_time_limit=8.0)
                     except sr.WaitTimeoutError:
                         continue
 
                 # Transcribe audio chunk
                 try:
-                    text = self._recognizer.recognize_google(audio)
+                    text = recognizer.recognize_google(audio)
                     if text and text.strip():
                         recognized = text.strip()
                         logger.info("[VoiceListener HEARD]: \"%s\"", recognized)

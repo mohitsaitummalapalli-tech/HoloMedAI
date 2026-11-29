@@ -324,38 +324,6 @@ MonoBehaviour:
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
   m_Version: 2
---- !u!1 &354144936
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 354144937}
-  m_Layer: 0
-  m_Name: SlicePlane
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!4 &354144937
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 354144936}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: -0.5, z: -1.5}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 1809072021}
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0
@@ -483,305 +451,6 @@ MonoBehaviour:
   m_ShadowLayerMask: 1
   m_RenderingLayers: 1
   m_ShadowRenderingLayers: 1
---- !u!1 &434176202
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 434176207}
-  - component: {fileID: 434176206}
-  - component: {fileID: 434176205}
-  - component: {fileID: 434176204}
-  - component: {fileID: 434176203}
-  m_Layer: 0
-  m_Name: Heart
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!114 &434176203
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 434176202}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 7b3e15f4886612d47ba849a2a9128fe2, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::VoiceCommandReceiver
-  port: 5053
-  OnResetModel:
-    m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 434176205}
-        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelManipulator, Assembly-CSharp
-        m_MethodName: ResetTransform
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-  targetRoot: {fileID: 434176207}
-  organStateManager: {fileID: 0}
-  organSlicer: {fileID: 434176204}
-  vitalsManager: {fileID: 0}
-  dicomLoader: {fileID: 0}
-  highlightColor: {r: 1, g: 0.92156863, b: 0.015686275, a: 1}
-  highlightDuration: 2.5
-  rotateDuration: 0.75
-  lastAiSpeechResponse: 
-  lastVoiceCommand: IDLE
-  totalVoicePacketsReceived: 0
-  showOnScreenHUD: 0
---- !u!114 &434176204
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 434176202}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1a8d34b2567843e49ac3c52b948c599b, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::OrganSlicer
-  slicePlaneTransform: {fileID: 354144937}
-  targetMaterial: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-  crossSectionCutaway: {fileID: 0}
-  slicePlaneIndicator: {fileID: 0}
-  leftHalf: {fileID: 0}
-  rightHalf: {fileID: 0}
-  vitalsManager: {fileID: 0}
-  separationDistance: 0.6
-  sliceAnimDuration: 0.5
-  isSliced: 0
---- !u!114 &434176205
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 434176202}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 84ae51c7d024f5a489878029c8890d8f, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Gestures.ModelManipulator
-  targetTransform: {fileID: 434176207}
-  moveSpeed: 1
-  zoomSpeed: 1
-  rotationSpeed: 1
-  minScale: 0.1
-  maxScale: 5
-  verboseLogging: 0
---- !u!114 &434176206
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 434176202}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: a53b25ce863b1c84489aa3775cd10847, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Gestures.GestureReceiver
-  targetModel: {fileID: 0}
-  udpPort: 5052
-  minimumConfidence: 0.75
-  moveSpeed: 1
-  zoomSpeed: 1
-  rotationSpeed: 1
-  minScale: 0.1
-  maxScale: 5
-  logLevel: 3
-  manipulationController: {fileID: 0}
-  anatomyController: {fileID: 0}
-  navigationController: {fileID: 0}
-  stateManager: {fileID: 0}
-  applicationStateManager: {fileID: 0}
-  onRotate:
-    m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 434176205}
-        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelManipulator, Assembly-CSharp
-        m_MethodName: Rotate
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-  onZoom:
-    m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 434176205}
-        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelManipulator, Assembly-CSharp
-        m_MethodName: Zoom
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-  onPan:
-    m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 434176205}
-        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelManipulator, Assembly-CSharp
-        m_MethodName: Move
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-  onSlice:
-    m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 434176204}
-        m_TargetAssemblyTypeName: OrganSlicer, Assembly-CSharp
-        m_MethodName: ToggleSlice
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-  onPinch:
-    m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 434176204}
-        m_TargetAssemblyTypeName: OrganSlicer, Assembly-CSharp
-        m_MethodName: ExecuteSlice
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-  modelManipulator: {fileID: 434176205}
-  organSlicer: {fileID: 434176204}
---- !u!4 &434176207
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 434176202}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: -0.5, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 1449467629}
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &497941841
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 497941842}
-  - component: {fileID: 497941844}
-  - component: {fileID: 497941843}
-  m_Layer: 0
-  m_Name: Header
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &497941842
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 497941841}
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 1141331653}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 1}
-  m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 40, y: -40}
-  m_SizeDelta: {x: 800, y: 60}
-  m_Pivot: {x: 0, y: 1}
---- !u!114 &497941843
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 497941841}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Text
-  m_Material: {fileID: 0}
-  m_Color: {r: 0, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_FontData:
-    m_Font: {fileID: 10102, guid: 0000000000000000e000000000000000, type: 0}
-    m_FontSize: 28
-    m_FontStyle: 1
-    m_BestFit: 0
-    m_MinSize: 10
-    m_MaxSize: 40
-    m_Alignment: 0
-    m_AlignByGeometry: 0
-    m_RichText: 1
-    m_HorizontalOverflow: 0
-    m_VerticalOverflow: 0
-    m_LineSpacing: 1
-  m_Text: HOLOMED AI // ANATOMY VISUALIZER
---- !u!222 &497941844
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 497941841}
-  m_CullTransparentMesh: 1
 --- !u!1 &633640591
 GameObject:
   m_ObjectHideFlags: 0
@@ -823,7 +492,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 633640591}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 7b3e15f4886612d47ba849a2a9128fe2, type: 3}
   m_Name: 
@@ -832,9 +501,9 @@ MonoBehaviour:
   OnResetModel:
     m_PersistentCalls:
       m_Calls: []
-  targetRoot: {fileID: 0}
+  targetRoot: {fileID: 2101253674}
   organStateManager: {fileID: 0}
-  organSlicer: {fileID: 0}
+  organSlicer: {fileID: 2101253670}
   vitalsManager: {fileID: 0}
   dicomLoader: {fileID: 0}
   highlightColor: {r: 1, g: 0.92, b: 0.016, a: 1}
@@ -871,12 +540,12 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 633640591}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: a53b25ce863b1c84489aa3775cd10847, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GestureReceiver
-  targetModel: {fileID: 0}
+  targetModel: {fileID: 2101253674}
   udpPort: 5052
   minimumConfidence: 0.75
   moveSpeed: 5
@@ -885,6 +554,15 @@ MonoBehaviour:
   minScale: 0.1
   maxScale: 5
   logLevel: 3
+  sliceDepthThreshold: 0.003
+  sliceAngleThreshold: 0.5
+  sliceDepthSensitivity: 8
+  sliceAngleSensitivity: 1.5
+  invertSliceDepth: 0
+  invertSliceAngle: 0
+  flipSliceClipSide: 0
+  clampSliceToHeartBounds: 1
+  sliceBoundsPadding: 0.08
   manipulationController: {fileID: 0}
   anatomyController: {fileID: 0}
   navigationController: {fileID: 0}
@@ -905,8 +583,11 @@ MonoBehaviour:
   onPinch:
     m_PersistentCalls:
       m_Calls: []
-  modelManipulator: {fileID: 0}
-  organSlicer: {fileID: 0}
+  modelManipulator: {fileID: 2101253672}
+  organSlicer: {fileID: 2101253670}
+  meshKnifeSlicer: {fileID: 2101253675}
+  slicedPieceController: {fileID: 2101253676}
+  modelRotator: {fileID: 2101253671}
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
@@ -956,145 +637,14 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1141331649
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1141331653}
-  - component: {fileID: 1141331652}
-  - component: {fileID: 1141331651}
-  - component: {fileID: 1141331650}
-  m_Layer: 0
-  m_Name: HoloMed_UI
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!114 &1141331650
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141331649}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: dc42784cf147c0c48a680349fa168899, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.GraphicRaycaster
-  m_IgnoreReversedGraphics: 1
-  m_BlockingObjects: 0
-  m_BlockingMask:
-    serializedVersion: 2
-    m_Bits: 4294967295
---- !u!114 &1141331651
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141331649}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 0cd44c1031e13a943bb63640046fad76, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.CanvasScaler
-  m_UiScaleMode: 1
-  m_ReferencePixelsPerUnit: 100
-  m_ScaleFactor: 1
-  m_ReferenceResolution: {x: 1920, y: 1080}
-  m_ScreenMatchMode: 0
-  m_MatchWidthOrHeight: 0.5
-  m_PhysicalUnit: 3
-  m_FallbackScreenDPI: 96
-  m_DefaultSpriteDPI: 96
-  m_DynamicPixelsPerUnit: 1
-  m_PresetInfoIsWorld: 0
---- !u!223 &1141331652
-Canvas:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141331649}
-  m_Enabled: 1
-  serializedVersion: 3
-  m_RenderMode: 0
-  m_Camera: {fileID: 0}
-  m_PlaneDistance: 100
-  m_PixelPerfect: 0
-  m_ReceivesEvents: 1
-  m_OverrideSorting: 0
-  m_OverridePixelPerfect: 0
-  m_SortingBucketNormalizedSize: 0
-  m_VertexColorAlwaysGammaSpace: 0
-  m_UseReflectionProbes: 0
-  m_AdditionalShaderChannelsFlag: 0
-  m_UpdateRectTransformForStandalone: 0
-  m_SortingLayerID: 0
-  m_SortingOrder: 0
-  m_TargetDisplay: 0
---- !u!224 &1141331653
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1141331649}
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 0, y: 0, z: 0}
-  m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 497941842}
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
-  m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 0, y: 0}
-  m_Pivot: {x: 0, y: 0}
---- !u!1001 &1449467628
+--- !u!1001 &899688996
 PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Modification:
     serializedVersion: 3
-    m_TransformParent: {fileID: 434176207}
+    m_TransformParent: {fileID: 2101253674}
     m_Modifications:
-    - target: {fileID: -9143245458324722017, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -7447445976857586493, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -7424401929340771894, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -5671562187726412646, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -5158979150655561179, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -4954698778781031124, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -4719955855181605014, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
     - target: {fileID: -4216859302048453862, guid: f1e2d3c4b5a697887766554433221100, type: 3}
       propertyPath: m_LocalPosition.x
       value: 0
@@ -1135,23 +685,7 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: -3965097515844535074, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -3375074864954768108, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -2036541954853462041, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -1249129804387747848, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: -1107733522257786683, guid: f1e2d3c4b5a697887766554433221100, type: 3}
+    - target: {fileID: -2416733968201007103, guid: f1e2d3c4b5a697887766554433221100, type: 3}
       propertyPath: 'm_Materials.Array.data[0]'
       value: 
       objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
@@ -1159,93 +693,12 @@ PrefabInstance:
       propertyPath: m_Name
       value: Human Heart
       objectReference: {fileID: 0}
-    - target: {fileID: -410910623195372302, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 383739978932537055, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 784791356086467350, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 1365702012907404929, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 1983495554581505311, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 1991552283474495961, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 3004676798101588167, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 3360565975864436878, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 3900354714629360892, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 4265964202796997575, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 4684512971153809937, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 5162914644756337896, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 5753115599309780874, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 6773290522400435298, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 7547706356220021625, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 7926784441943299666, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 8738871115762718579, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 8865984673821146430, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
-    - target: {fileID: 9069935247474437598, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-      propertyPath: 'm_Materials.Array.data[0]'
-      value: 
-      objectReference: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: f1e2d3c4b5a697887766554433221100, type: 3}
---- !u!4 &1449467629 stripped
-Transform:
-  m_CorrespondingSourceObject: {fileID: -4216859302048453862, guid: f1e2d3c4b5a697887766554433221100, type: 3}
-  m_PrefabInstance: {fileID: 1449467628}
-  m_PrefabAsset: {fileID: 0}
---- !u!1 &1809072020
+--- !u!1 &1317178580
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -1253,99 +706,9 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 1809072021}
-  - component: {fileID: 1809072023}
-  - component: {fileID: 1809072022}
-  m_Layer: 0
-  m_Name: SliceHandle
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!4 &1809072021
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1809072020}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 0.06, y: 0.06, z: 0.06}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 354144937}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!23 &1809072022
-MeshRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1809072020}
-  m_Enabled: 1
-  m_CastShadows: 1
-  m_ReceiveShadows: 1
-  m_DynamicOccludee: 1
-  m_StaticShadowCaster: 0
-  m_MotionVectors: 1
-  m_LightProbeUsage: 1
-  m_ReflectionProbeUsage: 1
-  m_RayTracingMode: 2
-  m_RayTraceProcedural: 0
-  m_RayTracingAccelStructBuildFlagsOverride: 0
-  m_RayTracingAccelStructBuildFlags: 1
-  m_SmallMeshCulling: 1
-  m_ForceMeshLod: -1
-  m_MeshLodSelectionBias: 0
-  m_RenderingLayerMask: 1
-  m_RendererPriority: 0
-  m_Materials:
-  - {fileID: 2100000, guid: be14a37cdc01fdb4a8bbdc51e618d095, type: 2}
-  m_StaticBatchInfo:
-    firstSubMesh: 0
-    subMeshCount: 0
-  m_StaticBatchRoot: {fileID: 0}
-  m_ProbeAnchor: {fileID: 0}
-  m_LightProbeVolumeOverride: {fileID: 0}
-  m_ScaleInLightmap: 1
-  m_ReceiveGI: 1
-  m_PreserveUVs: 1
-  m_IgnoreNormalsForChartDetection: 0
-  m_ImportantGI: 0
-  m_StitchLightmapSeams: 1
-  m_SelectedEditorRenderState: 3
-  m_MinimumChartSize: 4
-  m_AutoUVMaxDistance: 0.5
-  m_AutoUVMaxAngle: 89
-  m_LightmapParameters: {fileID: 0}
-  m_GlobalIlluminationMeshLod: 0
-  m_SortingLayerID: 0
-  m_SortingLayer: 0
-  m_SortingOrder: 0
-  m_MaskInteraction: 0
-  m_AdditionalVertexStreams: {fileID: 0}
---- !u!33 &1809072023
-MeshFilter:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1809072020}
-  m_Mesh: {fileID: 10207, guid: 0000000000000000e000000000000000, type: 0}
---- !u!1 &1811362628
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1811362631}
-  - component: {fileID: 1811362630}
-  - component: {fileID: 1811362629}
+  - component: {fileID: 1317178583}
+  - component: {fileID: 1317178582}
+  - component: {fileID: 1317178581}
   m_Layer: 0
   m_Name: HoloProjectorLight
   m_TagString: Untagged
@@ -1353,13 +716,13 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1811362629
+--- !u!114 &1317178581
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1811362628}
+  m_GameObject: {fileID: 1317178580}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
@@ -1382,13 +745,13 @@ MonoBehaviour:
   m_ShadowLayerMask: 1
   m_RenderingLayers: 1
   m_ShadowRenderingLayers: 1
---- !u!108 &1811362630
+--- !u!108 &1317178582
 Light:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1811362628}
+  m_GameObject: {fileID: 1317178580}
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 0
@@ -1447,13 +810,13 @@ Light:
   m_LightUnit: 1
   m_LuxAtDistance: 1
   m_EnableSpotReflector: 1
---- !u!4 &1811362631
+--- !u!4 &1317178583
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1811362628}
+  m_GameObject: {fileID: 1317178580}
   serializedVersion: 2
   m_LocalRotation: {x: -0.7071068, y: 0, z: 0, w: 0.7071068}
   m_LocalPosition: {x: 0, y: -3, z: 0}
@@ -1462,6 +825,519 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!4 &1435321784 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -4216859302048453862, guid: f1e2d3c4b5a697887766554433221100, type: 3}
+  m_PrefabInstance: {fileID: 899688996}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &2101253663
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2101253674}
+  - component: {fileID: 2101253673}
+  - component: {fileID: 2101253672}
+  - component: {fileID: 2101253671}
+  - component: {fileID: 2101253670}
+  - component: {fileID: 2101253669}
+  - component: {fileID: 2101253668}
+  - component: {fileID: 2101253667}
+  - component: {fileID: 2101253666}
+  - component: {fileID: 2101253665}
+  - component: {fileID: 2101253664}
+  - component: {fileID: 2101253675}
+  - component: {fileID: 2101253676}
+  m_Layer: 0
+  m_Name: Heart
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &2101253664
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f17642a7c557fe540a46c16a246fb924, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Anatomy.HoloMedBioPhysicsKernel
+  targetHeartRateBPM: 72
+  rk4FixedStepSec: 0.001
+  pauseSimulation: 0
+  apK: 8
+  apA: 0.15
+  apEpsilon0: 0.002
+  apMu1: 0.2
+  apMu2: 0.3
+  apTimeScaleTauSec: 0.0129
+  eMaxMmHgPerMl: 2.45
+  eMinMmHgPerMl: 0.075
+  deadVolumeMl: 10
+  leftAtrialPressureMmHg: 11.5
+  mitralResistance: 0.015
+  characteristicResistanceRc: 0.038
+  peripheralResistanceRp: 1.05
+  arterialComplianceC: 1.45
+  venousPressureMmHg: 4
+  potassiumOutMm: 4
+  potassiumInMm: 140
+  sodiumOutMm: 140
+  sodiumInMm: 12
+  chlorideOutMm: 104
+  chlorideInMm: 10
+  arterialPH: 7.4
+  arterialPO2MmHg: 95
+  venousPO2MmHg: 40
+  bodyTempCelsius: 37
+  hemoglobinGPerDl: 14.5
+  representativeShearRatePerSec: 180
+  aorticRadiusMeters: 0.012
+  bloodDensityKgPerM3: 1060
+--- !u!114 &2101253665
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b27257d949d31b843b7a50faf35ac4a9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Anatomy.BloodFlowController
+  heartbeatPulse: {fileID: 2101253666}
+  bloodFlowEmitter: {fileID: 0}
+  minEmissionRate: 15
+  maxEmissionRate: 220
+  minVelocity: 0.8
+  maxVelocity: 4.8
+  systolicArterialCrimson: {r: 0.92, g: 0.05, b: 0.16, a: 1}
+  midScarletCrimson: {r: 0.72, g: 0.02, b: 0.12, a: 0.9}
+  diastolicVenousCrimson: {r: 0.38, g: 0.01, b: 0.06, a: 0.7}
+  modulationSmoothing: 14
+  autoSpawnEmitter: 0
+  isActive: 0
+--- !u!114 &2101253666
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 51d018d2d581d33479a2a52e3b42ecc9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Anatomy.HeartbeatPulse
+  targetTransform: {fileID: 1435321784}
+  speed: 1
+  magnitude: 0.05
+  beatsPerMinute: 72
+  waveform: 0
+  pulseSharpness: 3.5
+  axisMultiplier: {x: 1, y: 1.15, z: 1}
+  useBioPhysicsKernel: 1
+  bioPhysicsKernel: {fileID: 2101253664}
+  syncWithVitals: 1
+  vitalsManager: {fileID: 0}
+  isPulsing: 1
+--- !u!114 &2101253667
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7b3e15f4886612d47ba849a2a9128fe2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::VoiceCommandReceiver
+  port: 5053
+  OnResetModel:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 2101253672}
+        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelManipulator, Assembly-CSharp
+        m_MethodName: ResetTransform
+        m_Mode: 0
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: 
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
+      - m_Target: {fileID: 2101253671}
+        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelRotator, Assembly-CSharp
+        m_MethodName: ResetRotation
+        m_Mode: 0
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: 
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
+      - m_Target: {fileID: 2101253669}
+        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ExplodedViewController, Assembly-CSharp
+        m_MethodName: ResetAll
+        m_Mode: 0
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: 
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
+      - m_Target: {fileID: 2101253668}
+        m_TargetAssemblyTypeName: HoloMedAI.Gestures.VirtualSlicingController, Assembly-CSharp
+        m_MethodName: ResetSlicing
+        m_Mode: 0
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: 
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
+  targetRoot: {fileID: 2101253674}
+  organStateManager: {fileID: 0}
+  organSlicer: {fileID: 2101253670}
+  vitalsManager: {fileID: 0}
+  dicomLoader: {fileID: 0}
+  highlightColor: {r: 1, g: 0.92156863, b: 0.015686275, a: 1}
+  highlightDuration: 2.5
+  rotateDuration: 0.75
+  lastAiSpeechResponse: 
+  lastVoiceCommand: IDLE
+  totalVoicePacketsReceived: 0
+  showOnScreenHUD: 0
+--- !u!114 &2101253668
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 56dc458aeaca1a34aa10f80c1d5c14d5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Gestures.VirtualSlicingController
+  targetModel: {fileID: 2101253674}
+  organSlicer: {fileID: 2101253670}
+  slicePlaneTransform: {fileID: 0}
+  crossSectionMaterial: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
+  vitalsManager: {fileID: 0}
+  orientation: 0
+  depthSensitivity: 8
+  minDepth: -1.5
+  maxDepth: 1.5
+  smoothingSpeed: 12
+  cutEdgeGlowColor: {r: 0, g: 1, b: 1, a: 1}
+  cutEdgeWidth: 0.005
+  interiorMuscleColor: {r: 0.55, g: 0.05, b: 0.08, a: 1}
+  onDepthChanged:
+    m_PersistentCalls:
+      m_Calls: []
+  onSliceToggled:
+    m_PersistentCalls:
+      m_Calls: []
+--- !u!114 &2101253669
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f240d12b259dfaa469a16710e41ef90c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Gestures.ExplodedViewController
+  targetModel: {fileID: 2101253674}
+  useProceduralSegmentation: 1
+  superiorSplitRatio: 0.62
+  inferiorSplitRatio: 0.38
+  septumSplitOffset: 0
+  maxExplosionDistance: 0.65
+  transitionSpeed: 6
+  explosionProgress: 0
+  anatomicalLayers: []
+  onProgressChanged:
+    m_PersistentCalls:
+      m_Calls: []
+  onStateToggled:
+    m_PersistentCalls:
+      m_Calls: []
+--- !u!114 &2101253670
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1a8d34b2567843e49ac3c52b948c599b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::OrganSlicer
+  targetModel: {fileID: 2101253674}
+  slicePlaneTransform: {fileID: 0}
+  targetMaterial: {fileID: 2100000, guid: a1b2c3d4e5f6789012345678abcdef01, type: 2}
+  sliceCapMaterial: {fileID: 0}
+  crossSectionShader: {fileID: 4800000, guid: 47719b99634526844a586b81e55f4723, type: 3}
+  crossSectionCapShader: {fileID: 0}
+  sliceDepthThreshold: 0.003
+  sliceAngleThreshold: 0.5
+  depthSensitivity: 8
+  angleSensitivity: 1.5
+  useKalmanFiltering: 1
+  manualDepthSweepSpeed: 0.65
+  scrollWheelDepthStep: 0.045
+  cutEdgeWidth: 0.008
+  invertDepthDirection: 0
+  invertAngleDirection: 0
+  flipClipSide: 0
+  clampToHeartBounds: 1
+  heartBoundsPadding: 0.08
+  minSliceDepth: -1.5
+  maxSliceDepth: 1.5
+  currentDepth: -1.5
+  currentPlaneEuler: {x: 0, y: 0, z: 0}
+  crossSectionCutaway: {fileID: 0}
+  slicePlaneIndicator: {fileID: 0}
+  leftHalf: {fileID: 0}
+  rightHalf: {fileID: 0}
+  vitalsManager: {fileID: 0}
+  separationDistance: 0.6
+  sliceAnimDuration: 0.5
+  isSlicingActive: 0
+  isSliced: 0
+--- !u!114 &2101253671
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e031c2477743d4a45a276ec28341fc46, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Gestures.ModelRotator
+  targetModel: {fileID: 2101253674}
+  slerpSpeed: 15
+  rotationSpeed: 1
+  deadzone: 0.003
+  maxDeltaClamp: 45
+  invertX: 0
+  invertY: 0
+--- !u!114 &2101253672
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 84ae51c7d024f5a489878029c8890d8f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Gestures.ModelManipulator
+  targetTransform: {fileID: 2101253674}
+  moveSpeed: 1
+  zoomSpeed: 1
+  rotationSpeed: 1
+  minScale: 0.1
+  maxScale: 5
+  zoomFocusScales:
+  - 1
+  - 1.35
+  - 1.75
+  zoomSmoothSpeed: 10
+  verboseLogging: 0
+  modelRotator: {fileID: 2101253671}
+--- !u!114 &2101253673
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a53b25ce863b1c84489aa3775cd10847, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Gestures.GestureReceiver
+  targetModel: {fileID: 2101253674}
+  udpPort: 5052
+  minimumConfidence: 0.75
+  moveSpeed: 1
+  zoomSpeed: 1
+  rotationSpeed: 1
+  minScale: 0.1
+  maxScale: 5
+  logLevel: 3
+  sliceDepthThreshold: 0.003
+  sliceAngleThreshold: 0.5
+  sliceDepthSensitivity: 8
+  sliceAngleSensitivity: 1.5
+  invertSliceDepth: 0
+  invertSliceAngle: 0
+  flipSliceClipSide: 0
+  clampSliceToHeartBounds: 1
+  sliceBoundsPadding: 0.08
+  manipulationController: {fileID: 0}
+  anatomyController: {fileID: 0}
+  navigationController: {fileID: 0}
+  stateManager: {fileID: 0}
+  applicationStateManager: {fileID: 0}
+  onRotate:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 2101253671}
+        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelRotator, Assembly-CSharp
+        m_MethodName: Rotate
+        m_Mode: 0
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: 
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
+  onZoom:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 2101253672}
+        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelManipulator, Assembly-CSharp
+        m_MethodName: Zoom
+        m_Mode: 0
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: 
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
+  onPan:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 2101253672}
+        m_TargetAssemblyTypeName: HoloMedAI.Gestures.ModelManipulator, Assembly-CSharp
+        m_MethodName: Move
+        m_Mode: 0
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: 
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
+  onSlice:
+    m_PersistentCalls:
+      m_Calls: []
+  onPinch:
+    m_PersistentCalls:
+      m_Calls: []
+  modelManipulator: {fileID: 2101253672}
+  organSlicer: {fileID: 2101253670}
+  meshKnifeSlicer: {fileID: 2101253675}
+  slicedPieceController: {fileID: 2101253676}
+  modelRotator: {fileID: 2101253671}
+--- !u!4 &2101253674
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.5, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1435321784}
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2101253675
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: edd0d0aa30f8ab84ba697c9500a5c47c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Anatomy.MeshKnifeSlicer
+  targetModel: {fileID: 2101253674}
+  cutInteriorMaterial: {fileID: 2100000, guid: 4700d7acaf1647e42ad7e8eddd94f2ea, type: 2}
+  targetCamera: {fileID: 0}
+  maxPieces: 12
+  minPieceDiagonal: 0.14
+  minPieceTriangles: 24
+  separationDistance: 0.1
+  separationDuration: 0.35
+  cutLineColor: {r: 0.133, g: 0.9, b: 1, a: 1}
+  cutFlashColor: {r: 0.76, g: 0.99, b: 1, a: 1}
+  cutLineStartWidth: 0.008
+  cutLineEndWidth: 0.003
+  cutLineFadeDuration: 0.25
+  maxTrailPoints: 24
+  trailWatchdogTimeout: 0.15
+  maxTrailJumpNormalized: 0.22
+  cursorWorldDiameter: 0.032
+  cursorFollowSpeed: 28
+  cursorSwipeScaleMultiplier: 1.35
+  cursorHoverColor: {r: 0.08, g: 0.78, b: 0.95, a: 0.85}
+  cursorSwipeColor: {r: 0.72, g: 0.99, b: 1, a: 1}
+--- !u!114 &2101253676
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2101253663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8ed6cb8368102d64cbfe4337576150d2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HoloMedAI.Anatomy.SlicedPieceController
+  meshKnifeSlicer: {fileID: 2101253675}
+  targetCamera: {fileID: 0}
+  wholeHeartTarget: {fileID: 0}
+  selectionTintColor: {r: 0.72, g: 0.96, b: 1, a: 1}
+  selectionTintStrength: 0.28
+  selectionEmissionColor: {r: 0.06, g: 0.42, b: 0.52, a: 1}
+  mouseRotateSpeed: 0.35
+  gestureRotateSpeed: 1
+  scrollScaleStep: 0.1
+  minPieceScale: 0.35
+  maxPieceScale: 2.5
+  minWholeScale: 0.25
+  maxWholeScale: 4
+  handDragSmoothSpeed: 24
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -1471,7 +1347,5 @@ SceneRoots:
   - {fileID: 832575519}
   - {fileID: 633640592}
   - {fileID: 48604703}
-  - {fileID: 434176207}
-  - {fileID: 354144937}
-  - {fileID: 1811362631}
-  - {fileID: 1141331653}
+  - {fileID: 2101253674}
+  - {fileID: 1317178583}

@@ -129,6 +129,26 @@ namespace HoloMedAI.Gestures
             InitializeLayers();
         }
 
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            if (targetModel == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetModel = heartObj != null ? heartObj.transform : transform;
+            }
+        }
+
+        private void Reset()
+        {
+            if (targetModel == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetModel = heartObj != null ? heartObj.transform : transform;
+            }
+        }
+#endif
+
         private void OnDestroy()
         {
             if (Instance == this)

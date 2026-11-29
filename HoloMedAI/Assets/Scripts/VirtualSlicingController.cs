@@ -113,6 +113,8 @@ namespace HoloMedAI.Gestures
 
         private void Awake()
         {
+            if (!enabled) return;
+
             if (Instance == null)
             {
                 Instance = this;
@@ -147,11 +149,25 @@ namespace HoloMedAI.Gestures
             UpdateShaderPlane();
         }
 
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            ResolveReferences();
+        }
+
+        private void Reset()
+        {
+            ResolveReferences();
+        }
+#endif
+
         /// <summary>
         /// Proactively auto-detects and links all necessary scene references.
         /// </summary>
         public void ResolveReferences()
         {
+            if (!enabled) return;
+
             if (targetModel == null)
             {
                 GameObject heartObj = GameObject.Find("Heart") ?? GameObject.Find("Human Heart");
@@ -242,7 +258,12 @@ namespace HoloMedAI.Gestures
 
         private void Update()
         {
-            // Keyboard shortcuts for rapid testing in Unity Editor
+            if (organSlicer != null)
+            {
+                return;
+            }
+
+            // Keyboard shortcuts for rapid testing when OrganSlicer is not present
             HandleKeyboardHotkeys();
 
             if (slicePlaneTransform == null) return;
@@ -566,22 +587,27 @@ namespace HoloMedAI.Gestures
         /// </summary>
         private void HandleUdpPacket(string rawText)
         {
-            if (string.IsNullOrEmpty(rawText) || !rawText.TrimStart().StartsWith("{")) return;
+            if (!enabled || string.IsNullOrEmpty(rawText) || !rawText.TrimStart().StartsWith("{")) return;
 
             try
             {
                 string upper = rawText.ToUpperInvariant();
 
-                // Check for Slicing / Dissection command tokens
+                // Check for Slicing / Dissection command tokens (strictly gated by OrganSlicer.IsSlicingActive)
                 if (upper.Contains("\"COMMAND\":\"SLICE\"") ||
                     upper.Contains("\"COMMAND\":\"SLICING\"") ||
                     upper.Contains("\"ACTION\":\"SLICE\"") ||
                     upper.Contains("\"GESTURE\":\"SLICING\""))
                 {
+                    if (organSlicer != null && !organSlicer.IsSlicingActive)
+                    {
+                        return;
+                    }
                     float delta = ExtractFloat(rawText, "\"value\":") ?? ExtractFloat(rawText, "\"dz\":") ?? ExtractFloat(rawText, "\"delta\":") ?? 0f;
                     if (Mathf.Abs(delta) > 0.0001f)
                     {
-                        ApplyDepthDelta(delta);
+                        if (organSlicer != null) organSlicer.UpdateSliceRealtime(delta, 0f);
+                        else ApplyDepthDelta(delta);
                     }
                 }
                 else if (upper.Contains("SLICE_CORONAL"))

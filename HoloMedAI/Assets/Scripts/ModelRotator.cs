@@ -62,6 +62,26 @@ namespace HoloMedAI.Gestures
         private Quaternion targetRotation;
         private bool isInitialized = false;
 
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            if (targetModel == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetModel = heartObj != null ? heartObj.transform : transform;
+            }
+        }
+
+        private void Reset()
+        {
+            if (targetModel == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetModel = heartObj != null ? heartObj.transform : transform;
+            }
+        }
+#endif
+
         private void Awake()
         {
             if (Instance == null)
@@ -151,6 +171,14 @@ namespace HoloMedAI.Gestures
                 targetModel.localRotation = initialRotation;
             }
             Debug.Log("[ModelRotator] Rotation reset to initial baseline.");
+        }
+
+        public void SyncTargetToTransform()
+        {
+            if (targetModel != null)
+            {
+                targetRotation = targetModel.localRotation;
+            }
         }
     }
 }

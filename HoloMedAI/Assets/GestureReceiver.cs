@@ -58,6 +58,147 @@ namespace HoloMedAI.Gestures
         [Tooltip("Configure verbosity level for console diagnostics")]
         [SerializeField] private GestureLogLevel logLevel = GestureLogLevel.INFO;
 
+        [Header("Real-Time Slicing Calibration (UDP 5052)")]
+        [Tooltip("Minimum depth movement required to update cross-section slicing plane (suppresses sensor jitter).")]
+        [Range(0.0005f, 0.05f)]
+        [SerializeField] private float sliceDepthThreshold = 0.003f;
+
+        [Tooltip("Minimum angular rotation in degrees required to tilt/rotate the cross-section slicing plane.")]
+        [Range(0.1f, 10.0f)]
+        [SerializeField] private float sliceAngleThreshold = 0.5f;
+
+        [Tooltip("Sensitivity multiplier for incoming slice depth movements.")]
+        [Range(1f, 30f)]
+        [SerializeField] private float sliceDepthSensitivity = 8.0f;
+
+        [Tooltip("Sensitivity multiplier for incoming slice plane angle movements.")]
+        [Range(0.5f, 10f)]
+        [SerializeField] private float sliceAngleSensitivity = 1.5f;
+
+        [Tooltip("Invert incoming slice depth movement if the cut moves opposite to hand motion.")]
+        [SerializeField] private bool invertSliceDepth = false;
+
+        [Tooltip("Invert incoming slice angle tilt if plane rotation moves opposite to hand motion.")]
+        [SerializeField] private bool invertSliceAngle = false;
+
+        [Tooltip("Flip clip side / plane normal sign if the opposite half of the heart is sliced away.")]
+        [SerializeField] private bool flipSliceClipSide = false;
+
+        [Tooltip("Automatically clamp slice travel bounds tightly around the heart model.")]
+        [SerializeField] private bool clampSliceToHeartBounds = true;
+
+        [Tooltip("Padding (world units) beyond the heart mesh surface along the cutting plane normal.")]
+        [Range(0f, 0.5f)]
+        [SerializeField] private float sliceBoundsPadding = 0.08f;
+
+        public float SliceDepthThreshold
+        {
+            get => sliceDepthThreshold;
+            set
+            {
+                sliceDepthThreshold = Mathf.Max(0.0001f, value);
+                if (organSlicer != null) organSlicer.SliceDepthThreshold = sliceDepthThreshold;
+            }
+        }
+
+        public float SliceAngleThreshold
+        {
+            get => sliceAngleThreshold;
+            set
+            {
+                sliceAngleThreshold = Mathf.Max(0.01f, value);
+                if (organSlicer != null) organSlicer.SliceAngleThreshold = sliceAngleThreshold;
+            }
+        }
+
+        public float SliceDepthSensitivity
+        {
+            get => sliceDepthSensitivity;
+            set
+            {
+                sliceDepthSensitivity = value;
+                if (organSlicer != null) organSlicer.DepthSensitivity = value;
+            }
+        }
+
+        public float SliceAngleSensitivity
+        {
+            get => sliceAngleSensitivity;
+            set
+            {
+                sliceAngleSensitivity = value;
+                if (organSlicer != null) organSlicer.AngleSensitivity = value;
+            }
+        }
+
+        public bool InvertSliceDepth
+        {
+            get => invertSliceDepth;
+            set
+            {
+                invertSliceDepth = value;
+                if (organSlicer != null) organSlicer.InvertDepthDirection = value;
+            }
+        }
+
+        public bool InvertSliceAngle
+        {
+            get => invertSliceAngle;
+            set
+            {
+                invertSliceAngle = value;
+                if (organSlicer != null) organSlicer.InvertAngleDirection = value;
+            }
+        }
+
+        public bool FlipSliceClipSide
+        {
+            get => flipSliceClipSide;
+            set
+            {
+                flipSliceClipSide = value;
+                if (organSlicer != null) organSlicer.FlipClipSide = value;
+            }
+        }
+
+        public bool ClampSliceToHeartBounds
+        {
+            get => clampSliceToHeartBounds;
+            set
+            {
+                clampSliceToHeartBounds = value;
+                if (organSlicer != null) organSlicer.ClampToHeartBounds = value;
+            }
+        }
+
+        public float SliceBoundsPadding
+        {
+            get => sliceBoundsPadding;
+            set
+            {
+                sliceBoundsPadding = Mathf.Max(0f, value);
+                if (organSlicer != null) organSlicer.HeartBoundsPadding = sliceBoundsPadding;
+            }
+        }
+
+        private void SyncSlicerSettings()
+        {
+            if (organSlicer == null) return;
+            organSlicer.SliceDepthThreshold = sliceDepthThreshold;
+            organSlicer.SliceAngleThreshold = sliceAngleThreshold;
+            organSlicer.DepthSensitivity = sliceDepthSensitivity;
+            organSlicer.AngleSensitivity = sliceAngleSensitivity;
+            organSlicer.InvertDepthDirection = invertSliceDepth;
+            organSlicer.InvertAngleDirection = invertSliceAngle;
+            organSlicer.FlipClipSide = flipSliceClipSide;
+            organSlicer.ClampToHeartBounds = clampSliceToHeartBounds;
+            organSlicer.HeartBoundsPadding = sliceBoundsPadding;
+            if (targetModel != null && organSlicer.targetModel == null)
+            {
+                organSlicer.TargetModel = targetModel;
+            }
+        }
+
         [Header("Attached Subsystem Controllers (Optional Override)")]
         [SerializeField] private ModelManipulationController manipulationController;
         [SerializeField] private AnatomySelectionController anatomyController;
@@ -88,6 +229,8 @@ namespace HoloMedAI.Gestures
         [Header("Category 1 Direct Component References")]
         [SerializeField] private ModelManipulator modelManipulator;
         [SerializeField] private OrganSlicer organSlicer;
+        [SerializeField] private HoloMedAI.Anatomy.MeshKnifeSlicer meshKnifeSlicer;
+        [SerializeField] private HoloMedAI.Anatomy.SlicedPieceController slicedPieceController;
         [SerializeField] private ModelRotator modelRotator;
 
         public ModelManipulator Manipulator
@@ -100,6 +243,18 @@ namespace HoloMedAI.Gestures
         {
             get => organSlicer;
             set => organSlicer = value;
+        }
+
+        public HoloMedAI.Anatomy.MeshKnifeSlicer KnifeSlicer
+        {
+            get => meshKnifeSlicer;
+            set => meshKnifeSlicer = value;
+        }
+
+        public HoloMedAI.Anatomy.SlicedPieceController PieceController
+        {
+            get => slicedPieceController;
+            set => slicedPieceController = value;
         }
 
         public ModelRotator Rotator
@@ -137,8 +292,8 @@ namespace HoloMedAI.Gestures
 
             if (slicer != null)
             {
-                OnSlice += slicer.ToggleSlice;
-                OnPinch += slicer.ExecuteSlice;
+                SyncSlicerSettings();
+                // Legacy OrganSlicer auto-trigger disabled: physical 3D cuts run via MeshKnifeSlicer (KNIFE_CUT / KNIFE_TRAIL).
             }
         }
 
@@ -156,18 +311,98 @@ namespace HoloMedAI.Gestures
         // Command Router
         private GestureCommandRouter commandRouter;
 
-        public Transform TargetModel => targetModel;
-        public int UdpPort => udpPort;
-        public float MinimumConfidence => minimumConfidence;
-        public GestureLogLevel LogLevel => logLevel;
+        public Transform TargetModel
+        {
+            get => targetModel != null ? targetModel : (targetModel = GameObject.Find("Heart")?.transform ?? transform);
+            set => targetModel = value;
+        }
 
-        private void Awake()
+        private void AutoResolveReferences(bool includeSceneLookup)
         {
             if (targetModel == null)
             {
                 GameObject heartObj = GameObject.Find("Heart");
                 targetModel = heartObj != null ? heartObj.transform : transform;
             }
+            if (modelRotator == null)
+            {
+                modelRotator = GetComponent<ModelRotator>() ??
+                               (targetModel != null ? targetModel.GetComponent<ModelRotator>() : null) ??
+                               (includeSceneLookup ? ModelRotator.Instance : null);
+            }
+            if (modelManipulator == null)
+            {
+                modelManipulator = GetComponent<ModelManipulator>() ??
+                                   (targetModel != null ? targetModel.GetComponent<ModelManipulator>() : null);
+            }
+            if (organSlicer == null)
+            {
+                organSlicer = GetComponent<OrganSlicer>() ??
+                              (targetModel != null ? targetModel.GetComponent<OrganSlicer>() : null) ??
+                              (includeSceneLookup ? FindAnyObjectByType<OrganSlicer>() : null);
+            }
+            if (meshKnifeSlicer == null)
+            {
+                meshKnifeSlicer = GetComponent<HoloMedAI.Anatomy.MeshKnifeSlicer>() ??
+                                  (targetModel != null ? targetModel.GetComponent<HoloMedAI.Anatomy.MeshKnifeSlicer>() : null) ??
+                                  (includeSceneLookup ? FindAnyObjectByType<HoloMedAI.Anatomy.MeshKnifeSlicer>() : null);
+            }
+            if (slicedPieceController == null)
+            {
+                slicedPieceController = GetComponent<HoloMedAI.Anatomy.SlicedPieceController>() ??
+                                        (targetModel != null ? targetModel.GetComponent<HoloMedAI.Anatomy.SlicedPieceController>() : null) ??
+                                        (includeSceneLookup ? FindAnyObjectByType<HoloMedAI.Anatomy.SlicedPieceController>() : null);
+            }
+
+            SyncSlicerSettings();
+
+            if (commandRouter != null)
+            {
+                commandRouter.MinimumConfidence = minimumConfidence;
+                commandRouter.LogLevel = logLevel;
+            }
+        }
+
+        private HoloMedAI.Anatomy.MeshKnifeSlicer ResolveMeshKnifeSlicer()
+        {
+            if (meshKnifeSlicer == null)
+            {
+                meshKnifeSlicer = GetComponent<HoloMedAI.Anatomy.MeshKnifeSlicer>() ??
+                                  (targetModel != null ? targetModel.GetComponent<HoloMedAI.Anatomy.MeshKnifeSlicer>() : null) ??
+                                  FindAnyObjectByType<HoloMedAI.Anatomy.MeshKnifeSlicer>();
+            }
+            return meshKnifeSlicer;
+        }
+
+        private HoloMedAI.Anatomy.SlicedPieceController ResolvePieceController()
+        {
+            if (slicedPieceController == null)
+            {
+                slicedPieceController = GetComponent<HoloMedAI.Anatomy.SlicedPieceController>() ??
+                                        (targetModel != null ? targetModel.GetComponent<HoloMedAI.Anatomy.SlicedPieceController>() : null) ??
+                                        FindAnyObjectByType<HoloMedAI.Anatomy.SlicedPieceController>();
+            }
+            return slicedPieceController;
+        }
+
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            AutoResolveReferences(includeSceneLookup: false);
+        }
+
+        private void Reset()
+        {
+            AutoResolveReferences(includeSceneLookup: false);
+        }
+#endif
+        public int UdpPort => udpPort;
+        public float MinimumConfidence => minimumConfidence;
+        public GestureLogLevel LogLevel => logLevel;
+
+        private void Awake()
+        {
+            AutoResolveReferences(includeSceneLookup: true);
 
             // Auto-locate or attach required controllers
             if (manipulationController == null)
@@ -197,18 +432,6 @@ namespace HoloMedAI.Gestures
             }
 
             // Auto-wire Category 1 components
-            if (modelRotator == null)
-            {
-                modelRotator = GetComponent<ModelRotator>() ?? (targetModel != null ? targetModel.GetComponent<ModelRotator>() : null) ?? ModelRotator.Instance;
-            }
-            if (modelManipulator == null)
-            {
-                modelManipulator = GetComponent<ModelManipulator>() ?? (targetModel != null ? targetModel.GetComponent<ModelManipulator>() : null);
-            }
-            if (organSlicer == null)
-            {
-                organSlicer = GetComponent<OrganSlicer>() ?? (targetModel != null ? targetModel.GetComponent<OrganSlicer>() : null);
-            }
             WireCategory1Pipeline(modelManipulator, organSlicer, modelRotator);
 
             // Initialize centralized Command Router
@@ -225,18 +448,7 @@ namespace HoloMedAI.Gestures
 
         private void OnEnable()
         {
-            if (modelRotator == null)
-            {
-                modelRotator = GetComponent<ModelRotator>() ?? (targetModel != null ? targetModel.GetComponent<ModelRotator>() : null) ?? ModelRotator.Instance;
-            }
-            if (modelManipulator == null)
-            {
-                modelManipulator = GetComponent<ModelManipulator>() ?? (targetModel != null ? targetModel.GetComponent<ModelManipulator>() : null);
-            }
-            if (organSlicer == null)
-            {
-                organSlicer = GetComponent<OrganSlicer>() ?? (targetModel != null ? targetModel.GetComponent<OrganSlicer>() : null);
-            }
+            AutoResolveReferences(includeSceneLookup: true);
             WireCategory1Pipeline(modelManipulator, organSlicer, modelRotator);
         }
 
@@ -245,14 +457,7 @@ namespace HoloMedAI.Gestures
             StartUDPListener();
         }
 
-        private void OnValidate()
-        {
-            if (commandRouter != null)
-            {
-                commandRouter.MinimumConfidence = minimumConfidence;
-                commandRouter.LogLevel = logLevel;
-            }
-        }
+
 
         /// <summary>
         /// Starts the background UDP listener thread.
@@ -306,7 +511,7 @@ namespace HoloMedAI.Gestures
                     // Socket closed / application stopped
                     break;
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     if (isListening)
                     {
@@ -396,6 +601,10 @@ namespace HoloMedAI.Gestures
                 {
                     parsedCommand.command = parsedCommand.action;
                 }
+                if (string.IsNullOrEmpty(parsedCommand.command) && !string.IsNullOrEmpty(parsedCommand.gesture))
+                {
+                    parsedCommand.command = parsedCommand.gesture;
+                }
 
                 if (string.IsNullOrEmpty(parsedCommand.command))
                 {
@@ -403,7 +612,74 @@ namespace HoloMedAI.Gestures
                     return;
                 }
 
+                if (parsedCommand.confidence < minimumConfidence)
+                {
+                    Log(GestureLogLevel.DEBUG, $"Discarded low-confidence command '{parsedCommand.command}' ({parsedCommand.confidence:F2} < {minimumConfidence:F2}).");
+                    return;
+                }
+
                 string cmd = parsedCommand.command.Trim();
+
+                // 0a. True 3D Finger-as-Knife trail & swipe slice (UDP 5052 KNIFE_TRAIL / KNIFE_CUT)
+                if (cmd.Equals("KNIFE_TRAIL", StringComparison.OrdinalIgnoreCase))
+                {
+                    float trailX = parsedCommand.x;
+                    float trailY = parsedCommand.y;
+                    bool trailActive = parsedCommand.active;
+                    bool trailSwiping = parsedCommand.swiping;
+                    _executionQueue.Enqueue(() =>
+                    {
+                        HoloMedAI.Anatomy.MeshKnifeSlicer slicer = ResolveMeshKnifeSlicer();
+                        slicer?.UpdateKnifeTrail(trailX, trailY, trailActive, trailSwiping);
+                    });
+                    return;
+                }
+
+                if (cmd.Equals("KNIFE_CUT", StringComparison.OrdinalIgnoreCase))
+                {
+                    float startX = parsedCommand.start_x;
+                    float startY = parsedCommand.start_y;
+                    float endX = parsedCommand.end_x;
+                    float endY = parsedCommand.end_y;
+                    _executionQueue.Enqueue(() =>
+                    {
+                        HoloMedAI.Anatomy.MeshKnifeSlicer slicer = ResolveMeshKnifeSlicer();
+                        slicer?.SliceByViewportLine(startX, startY, endX, endY);
+                    });
+                    return;
+                }
+
+                // 0b. Single-hand Pinch-Grab manipulation on sliced pieces (UDP 5052 PIECE_GRAB / PIECE_DRAG / PIECE_RELEASE)
+                if (cmd.Equals("PIECE_GRAB", StringComparison.OrdinalIgnoreCase))
+                {
+                    float gx = parsedCommand.x;
+                    float gy = parsedCommand.y;
+                    _executionQueue.Enqueue(() =>
+                    {
+                        ResolvePieceController()?.GrabPieceAtViewport(gx, gy);
+                    });
+                    return;
+                }
+
+                if (cmd.Equals("PIECE_DRAG", StringComparison.OrdinalIgnoreCase))
+                {
+                    float gx = parsedCommand.x;
+                    float gy = parsedCommand.y;
+                    _executionQueue.Enqueue(() =>
+                    {
+                        ResolvePieceController()?.DragGrabbedPieceToViewport(gx, gy);
+                    });
+                    return;
+                }
+
+                if (cmd.Equals("PIECE_RELEASE", StringComparison.OrdinalIgnoreCase))
+                {
+                    _executionQueue.Enqueue(() =>
+                    {
+                        ResolvePieceController()?.ReleaseGrabbedPiece();
+                    });
+                    return;
+                }
 
                 // 0. IDLE / PAUSED payload handling - Freeze model in place, retain current state (NEVER reset)
                 if (cmd.Equals("IDLE", StringComparison.OrdinalIgnoreCase) ||
@@ -433,6 +709,8 @@ namespace HoloMedAI.Gestures
 
                         ExplodedViewController.Instance?.ResetAll();
                         VirtualSlicingController.Instance?.ResetSlicing();
+                        ResolvePieceController()?.ResetSelectionAndIsolation();
+                        ResolveMeshKnifeSlicer()?.ResetHeart();
 
                         if (modelManipulator != null)
                         {
@@ -486,6 +764,13 @@ namespace HoloMedAI.Gestures
 
                     _executionQueue.Enqueue(() =>
                     {
+                        HoloMedAI.Anatomy.SlicedPieceController pieceCtrl = ResolvePieceController();
+                        if (pieceCtrl != null && pieceCtrl.HasSelection)
+                        {
+                            pieceCtrl.RotateSelectedPiece(dx, dy);
+                            return;
+                        }
+
                         onRotate?.Invoke(dx, dy);
                         OnRotate?.Invoke(dx, dy);
 
@@ -568,6 +853,13 @@ namespace HoloMedAI.Gestures
 
                     _executionQueue.Enqueue(() =>
                     {
+                        HoloMedAI.Anatomy.SlicedPieceController pieceCtrl = ResolvePieceController();
+                        if (pieceCtrl != null && pieceCtrl.HasSelection)
+                        {
+                            pieceCtrl.ScaleSelectedPiece(delta, zoomSpeed);
+                            return;
+                        }
+
                         onZoom?.Invoke(delta);
                         OnZoom?.Invoke(delta);
 
@@ -631,7 +923,7 @@ namespace HoloMedAI.Gestures
                     return;
                 }
 
-                // 4. SLICE (Cross-section dissection & depth control)
+                // 4. SLICE (Old shader-clipping UDP auto-triggers disabled in favor of physical MeshKnifeSlicer)
                 if (cmd.Equals("SLICE", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("SLICING", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("CUT", StringComparison.OrdinalIgnoreCase) ||
@@ -640,6 +932,10 @@ namespace HoloMedAI.Gestures
                     cmd.Equals("CROSS_SECTION", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("DISSECT", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("TOGGLE_SLICE", StringComparison.OrdinalIgnoreCase) ||
+                    cmd.Equals("ENABLE_SLICE", StringComparison.OrdinalIgnoreCase) ||
+                    cmd.Equals("DISABLE_SLICE", StringComparison.OrdinalIgnoreCase) ||
+                    cmd.Equals("SLICE_MODE_ON", StringComparison.OrdinalIgnoreCase) ||
+                    cmd.Equals("SLICE_MODE_OFF", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("SLICE_DEPTH", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("CUT_DEPTH", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("SLICE_CORONAL", StringComparison.OrdinalIgnoreCase) ||
@@ -648,61 +944,24 @@ namespace HoloMedAI.Gestures
                     cmd.Equals("INVERT_SLICE", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("RESET_SLICE", StringComparison.OrdinalIgnoreCase))
                 {
-                    float depthDelta = 0f;
-                    if (parsedCommand.payload != null)
+                    if (cmd.Equals("RESET_SLICE", StringComparison.OrdinalIgnoreCase) ||
+                        cmd.Equals("DISABLE_SLICE", StringComparison.OrdinalIgnoreCase) ||
+                        cmd.Equals("SLICE_MODE_OFF", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (parsedCommand.payload.dz != 0f) depthDelta = parsedCommand.payload.dz;
-                        else if (parsedCommand.payload.delta != 0f) depthDelta = parsedCommand.payload.delta;
-                        else if (parsedCommand.payload.value != 0f) depthDelta = parsedCommand.payload.value;
-                    }
-                    if (Mathf.Approximately(depthDelta, 0f))
-                    {
-                        if (parsedCommand.dz != 0f) depthDelta = parsedCommand.dz;
-                        else if (parsedCommand.delta != 0f) depthDelta = parsedCommand.delta;
-                        else if (parsedCommand.value != 0f) depthDelta = parsedCommand.value;
-                    }
-
-                    _executionQueue.Enqueue(() =>
-                    {
-                        Debug.Log($"[HoloMed] Slicing command triggered: {cmd}");
-                        onSlice?.Invoke();
-                        OnSlice?.Invoke();
-
-                        VirtualSlicingController slicingCtrl = VirtualSlicingController.Instance ?? (targetModel != null ? targetModel.GetComponent<VirtualSlicingController>() : null);
-                        if (slicingCtrl != null)
+                        _executionQueue.Enqueue(() =>
                         {
-                            if (cmd.Equals("SLICE_CORONAL", StringComparison.OrdinalIgnoreCase))
-                                slicingCtrl.SetOrientation(VirtualSlicingController.SliceOrientation.Coronal);
-                            else if (cmd.Equals("SLICE_SAGITTAL", StringComparison.OrdinalIgnoreCase))
-                                slicingCtrl.SetOrientation(VirtualSlicingController.SliceOrientation.Sagittal);
-                            else if (cmd.Equals("SLICE_AXIAL", StringComparison.OrdinalIgnoreCase))
-                                slicingCtrl.SetOrientation(VirtualSlicingController.SliceOrientation.Axial);
-                            else if (cmd.Equals("INVERT_SLICE", StringComparison.OrdinalIgnoreCase))
-                                slicingCtrl.InvertSliceNormal();
-                            else if (cmd.Equals("RESET_SLICE", StringComparison.OrdinalIgnoreCase))
-                                slicingCtrl.ResetSlicing();
-                            else if (Mathf.Abs(depthDelta) > 0.0001f)
-                                slicingCtrl.ApplyDepthDelta(depthDelta);
-                            else if (cmd.Equals("TOGGLE_SLICE", StringComparison.OrdinalIgnoreCase))
-                                slicingCtrl.ToggleSlice();
-                        }
-
-                        if (organSlicer != null)
-                        {
-                            if (Mathf.Abs(depthDelta) > 0.0001f)
-                            {
-                                organSlicer.UpdateSliceDepth(depthDelta);
-                            }
-                            else if (OnSlice == null && (onSlice == null || onSlice.GetPersistentEventCount() == 0))
-                            {
-                                organSlicer.ToggleSlice();
-                            }
-                        }
-                    });
+                            ResolveMeshKnifeSlicer()?.ResetHeart();
+                            if (organSlicer != null && organSlicer.enabled) organSlicer.ResetSlice();
+                        });
+                    }
+                    else
+                    {
+                        Log(GestureLogLevel.DEBUG, $"Ignored legacy shader-slice UDP trigger '{cmd}'; use KNIFE_TRAIL / KNIFE_CUT with MeshKnifeSlicer.");
+                    }
                     return;
                 }
 
-                // 5. PINCH (Pinch trigger)
+                // 5. PINCH (Pinch UI/selection trigger — does NOT trigger OrganSlicer cutting)
                 if (cmd.Equals("PINCH", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("PINCH_TRIGGER", StringComparison.OrdinalIgnoreCase) ||
                     cmd.Equals("PINCH_CLICK", StringComparison.OrdinalIgnoreCase) ||
@@ -713,16 +972,6 @@ namespace HoloMedAI.Gestures
                         Debug.Log("[HoloMed] Pinch trigger executed");
                         onPinch?.Invoke();
                         OnPinch?.Invoke();
-
-                        VirtualSlicingController.Instance?.CommitIncision();
-
-                        if (OnPinch == null && (onPinch == null || onPinch.GetPersistentEventCount() == 0))
-                        {
-                            if (organSlicer != null)
-                            {
-                                organSlicer.ExecuteSlice();
-                            }
-                        }
                     });
                     return;
                 }
@@ -772,59 +1021,86 @@ namespace HoloMedAI.Gestures
 
         private void ExtractDeltas(string json, out float dx, out float dy)
         {
-            dx = 0f;
-            dy = 0f;
-            try
-            {
-                int idxX = json.IndexOf("\"dx\":", StringComparison.OrdinalIgnoreCase);
-                if (idxX >= 0)
-                {
-                    int start = idxX + 5;
-                    int end = json.IndexOfAny(new char[] { ',', '}', ' ' }, start);
-                    if (end > start)
-                    {
-                        float.TryParse(json.Substring(start, end - start).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dx);
-                    }
-                }
-
-                int idxY = json.IndexOf("\"dy\":", StringComparison.OrdinalIgnoreCase);
-                if (idxY >= 0)
-                {
-                    int start = idxY + 5;
-                    int end = json.IndexOfAny(new char[] { ',', '}', ' ' }, start);
-                    if (end > start)
-                    {
-                        float.TryParse(json.Substring(start, end - start).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dy);
-                    }
-                }
-            }
-            catch { }
+            TryExtractFloatByKeys(json, new[] { "dx" }, out dx);
+            TryExtractFloatByKeys(json, new[] { "dy" }, out dy);
         }
 
         private void ExtractZoomDelta(string json, out float delta)
         {
-            delta = 0f;
+            TryExtractFloatByKeys(json, new[] { "dz", "scale", "delta", "value", "dist_delta", "distanceDelta" }, out delta);
+        }
+
+        private void ExtractSliceDeltas(string json, out float depthDelta, out float angleDelta, out bool hasExplicitSliceKey)
+        {
+            bool foundDepth = TryExtractFloatByKeys(
+                json,
+                new[] { "depthDelta", "depth_delta", "slice_delta", "slice_depth", "depth", "dz", "delta" },
+                out depthDelta
+            );
+
+            bool foundAngle = TryExtractFloatByKeys(
+                json,
+                new[] { "angleDelta", "angle_delta", "slice_angle", "angle", "roll", "pitch", "yaw" },
+                out angleDelta
+            );
+
+            hasExplicitSliceKey = foundDepth || foundAngle;
+        }
+
+        private static bool TryExtractFloatByKeys(string json, string[] keyNames, out float value)
+        {
+            value = 0f;
+            bool matchedAnyKey = false;
+            if (string.IsNullOrEmpty(json) || keyNames == null) return false;
+
             try
             {
-                string[] keys = new string[] { "\"dz\":", "\"scale\":", "\"delta\":", "\"value\":", "\"dist_delta\":", "\"distanceDelta\":" };
-                foreach (string key in keys)
+                for (int k = 0; k < keyNames.Length; k++)
                 {
-                    int idx = json.IndexOf(key, StringComparison.OrdinalIgnoreCase);
-                    if (idx >= 0)
+                    string quotedKey = $"\"{keyNames[k]}\"";
+                    int searchFrom = 0;
+                    while (searchFrom < json.Length)
                     {
-                        int start = idx + key.Length;
-                        int end = json.IndexOfAny(new char[] { ',', '}', ' ' }, start);
-                        if (end > start)
+                        int keyIdx = json.IndexOf(quotedKey, searchFrom, StringComparison.OrdinalIgnoreCase);
+                        if (keyIdx < 0) break;
+
+                        int cursor = keyIdx + quotedKey.Length;
+                        while (cursor < json.Length && char.IsWhiteSpace(json[cursor])) cursor++;
+
+                        if (cursor < json.Length && json[cursor] == ':')
                         {
-                            if (float.TryParse(json.Substring(start, end - start).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out delta))
+                            cursor++;
+                            while (cursor < json.Length && char.IsWhiteSpace(json[cursor])) cursor++;
+
+                            int end = cursor;
+                            while (end < json.Length && json[end] != ',' && json[end] != '}' && json[end] != ']' && !char.IsWhiteSpace(json[end]))
                             {
-                                if (!Mathf.Approximately(delta, 0f)) return;
+                                end++;
+                            }
+
+                            if (end > cursor)
+                            {
+                                string token = json.Substring(cursor, end - cursor).Trim();
+                                if (float.TryParse(token, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float parsed))
+                                {
+                                    matchedAnyKey = true;
+                                    if (!Mathf.Approximately(parsed, 0f))
+                                    {
+                                        value = parsed;
+                                        return true;
+                                    }
+                                    value = parsed;
+                                }
                             }
                         }
+
+                        searchFrom = cursor;
                     }
                 }
             }
             catch { }
+
+            return matchedAnyKey;
         }
 
         private void StopUDPListener()

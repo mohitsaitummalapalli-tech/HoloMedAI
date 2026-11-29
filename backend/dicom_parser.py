@@ -16,20 +16,18 @@ Capabilities:
 import argparse
 import glob
 import json
-import math
 import os
 import socket
-import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 
 try:
     import pydicom
-    from pydicom.dataset import FileDataset
     PYDICOM_AVAILABLE = True
 except ImportError:
+    pydicom = None
     PYDICOM_AVAILABLE = False
 
 
@@ -58,7 +56,7 @@ class DICOMVolumeParser:
 
     def parse_directory(self, dir_path: str) -> Dict[str, Any]:
         """Reads a folder of .dcm slices and extracts clinical metadata & 3D voxel array."""
-        if not PYDICOM_AVAILABLE:
+        if not PYDICOM_AVAILABLE or pydicom is None:
             raise RuntimeError("pydicom is not installed. Run 'pip install pydicom' to parse raw DICOM files.")
 
         if not os.path.exists(dir_path):
@@ -73,7 +71,7 @@ class DICOMVolumeParser:
         if not files:
             raise ValueError(f"No valid DICOM files found in '{dir_path}'.")
 
-        slices: List[FileDataset] = []
+        slices: List[Any] = []
         for f in files:
             try:
                 ds = pydicom.dcmread(f, force=True)

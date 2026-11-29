@@ -17,7 +17,7 @@ Strict 21-landmark geometric rules for two-hand bimanual interaction:
 
 import math
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from .utils import (
     GestureDebouncer,

@@ -61,9 +61,12 @@ namespace HoloMedAI.Gestures
         [Header("Scale Boundaries")]
         [SerializeField] private float minScale = 0.1f;
         [SerializeField] private float maxScale = 5.0f;
+        [SerializeField] private float[] zoomFocusScales = { 1.0f, 1.35f, 1.75f };
+        [SerializeField] private float zoomSmoothSpeed = 10f;
 
         [Header("Diagnostics")]
         [SerializeField] private bool verboseLogging = false;
+        public bool VerboseLogging => verboseLogging;
 
         [Header("Slerp Smoothing Integration")]
         [Tooltip("ModelRotator component for buttery-smooth Slerp rotation and deadzone filtering.")]
@@ -82,6 +85,36 @@ namespace HoloMedAI.Gestures
         private Vector3 initialPosition;
         private Quaternion initialRotation;
         private Vector3 initialScale;
+        private bool hasSmoothZoomTarget;
+        private float smoothZoomTargetScale = 1.0f;
+
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            if (targetTransform == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetTransform = heartObj != null ? heartObj.transform : transform;
+            }
+            if (modelRotator == null)
+            {
+                modelRotator = GetComponent<ModelRotator>() ?? (TargetTransform != null ? TargetTransform.GetComponent<ModelRotator>() : null);
+            }
+        }
+
+        private void Reset()
+        {
+            if (targetTransform == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetTransform = heartObj != null ? heartObj.transform : transform;
+            }
+            if (modelRotator == null)
+            {
+                modelRotator = GetComponent<ModelRotator>() ?? (TargetTransform != null ? TargetTransform.GetComponent<ModelRotator>() : null);
+            }
+        }
+#endif
 
         private void Awake()
         {
@@ -131,6 +164,18 @@ namespace HoloMedAI.Gestures
                     Debug.LogError($"[ModelManipulator] Main thread execution error: {ex.Message}");
                 }
             }
+
+            if (hasSmoothZoomTarget)
+            {
+                Transform target = TargetTransform;
+                Vector3 goal = Vector3.one * smoothZoomTargetScale;
+                target.localScale = Vector3.Lerp(target.localScale, goal, Time.deltaTime * Mathf.Max(1f, zoomSmoothSpeed));
+                if (Mathf.Abs(target.localScale.x - smoothZoomTargetScale) < 0.002f)
+                {
+                    target.localScale = goal;
+                    hasSmoothZoomTarget = false;
+                }
+            }
         }
 
         /// <summary>
@@ -152,6 +197,14 @@ namespace HoloMedAI.Gestures
         {
             _executionQueue.Enqueue(() =>
             {
+                if (HoloMedAI.Anatomy.SlicedPieceController.Instance != null &&
+                    HoloMedAI.Anatomy.SlicedPieceController.Instance.HasSelection)
+                {
+                    HoloMedAI.Anatomy.SlicedPieceController.Instance.ScaleSelectedPiece(delta, zoomSpeed);
+                    return;
+                }
+
+                hasSmoothZoomTarget = false;
                 Debug.Log($"[HoloMed] Zooming Heart delta:{delta}");
                 Transform target = TargetTransform;
                 Vector3 newScale = target.localScale + (Vector3.one * delta * zoomSpeed);
@@ -163,6 +216,35 @@ namespace HoloMedAI.Gestures
         /// Alias for Zoom to match standard naming.
         /// </summary>
         public void ZoomModel(float delta) => Zoom(delta);
+
+        /// <summary>
+        /// Smoothly steps/toggles Heart zoom focus through configured focus presets (e.g. 1.0x -> 1.35x -> 1.75x -> 1.0x).
+        /// </summary>
+        public void ToggleZoomFocus()
+        {
+            _executionQueue.Enqueue(() =>
+            {
+                Transform target = TargetTransform;
+                float currentScale = hasSmoothZoomTarget ? smoothZoomTargetScale : target.localScale.x;
+                float[] steps = (zoomFocusScales != null && zoomFocusScales.Length > 0)
+                    ? zoomFocusScales
+                    : new[] { 1.0f, 1.35f, 1.75f };
+
+                float nextScale = steps[0];
+                for (int i = 0; i < steps.Length; i++)
+                {
+                    if (steps[i] > currentScale + 0.05f)
+                    {
+                        nextScale = steps[i];
+                        break;
+                    }
+                }
+
+                smoothZoomTargetScale = Mathf.Clamp(nextScale, minScale, maxScale);
+                hasSmoothZoomTarget = true;
+                Debug.Log($"[HoloMed] Zoom focus animating to {smoothZoomTargetScale:F2}x");
+            });
+        }
 
         /// <summary>
         /// 2. Move (Translation/Pan):
@@ -192,6 +274,13 @@ namespace HoloMedAI.Gestures
         {
             _executionQueue.Enqueue(() =>
             {
+                if (HoloMedAI.Anatomy.SlicedPieceController.Instance != null &&
+                    HoloMedAI.Anatomy.SlicedPieceController.Instance.HasSelection)
+                {
+                    HoloMedAI.Anatomy.SlicedPieceController.Instance.RotateSelectedPiece(dx, dy);
+                    return;
+                }
+
                 if (modelRotator == null)
                 {
                     modelRotator = GetComponent<ModelRotator>() ?? (TargetTransform != null ? TargetTransform.GetComponent<ModelRotator>() : null) ?? ModelRotator.Instance;
@@ -231,6 +320,9 @@ namespace HoloMedAI.Gestures
                 {
                     modelRotator.ResetRotation();
                 }
+
+                hasSmoothZoomTarget = false;
+                smoothZoomTargetScale = 1.0f;
 
                 Transform target = TargetTransform;
                 target.localPosition = new Vector3(0f, -0.5f, 0f);

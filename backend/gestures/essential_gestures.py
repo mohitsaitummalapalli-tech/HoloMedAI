@@ -19,8 +19,7 @@ Phase 2: Advanced Spatial Interaction
 
 import math
 import time
-from collections import deque
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from .utils import (
     GestureDebouncer,
@@ -112,6 +111,8 @@ class EssentialGestureRecognizer:
         dx = 0.0
         dy = 0.0
         pinch_conf = 0.0
+        angle_delta = 0.0
+        dist_delta = 0.0
 
         if is_pinching:
             raw_state = "PINCH_DRAG"

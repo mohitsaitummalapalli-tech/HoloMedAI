@@ -5,7 +5,7 @@ using UnityEngine.UI;
 
 /// <summary>
 /// HoloMed AI - DICOM 3D Volume & Volumetric Slice Loader
-/// File: frontend/DICOMVolumeLoader.cs
+/// File: Assets/DICOMVolumeLoader.cs
 /// 
 /// Phase 4: Live DICOM Scans & Telepresence
 /// 
@@ -92,6 +92,7 @@ public class DICOMVolumeLoader : MonoBehaviour
 
     private Material volumeMaterial;
     private bool isScanLoaded = false;
+    public bool IsScanLoaded => isScanLoaded;
     private float lastAdjustmentTime = -10f;
 
     void Awake()

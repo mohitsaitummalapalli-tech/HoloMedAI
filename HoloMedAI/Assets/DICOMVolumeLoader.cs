@@ -92,6 +92,7 @@ public class DICOMVolumeLoader : MonoBehaviour
 
     private Material volumeMaterial;
     private bool isScanLoaded = false;
+    public bool IsScanLoaded => isScanLoaded;
     private float lastAdjustmentTime = -10f;
 
     void Awake()
@@ -147,7 +148,7 @@ public class DICOMVolumeLoader : MonoBehaviour
 
         ApplyWindowLevelToShader();
         OnWindowLevelChanged?.Invoke(windowCenter, windowWidth);
-        Debug.Log($"<color=#0FFB4>[DICOM Window Level]</color> WL: {windowCenter:F0} HU, WW: {windowWidth:F0} HU");
+        Debug.Log($"<color=#00FFB4>[DICOM Window Level]</color> WL: {windowCenter:F0} HU, WW: {windowWidth:F0} HU");
     }
 
     /// <summary>

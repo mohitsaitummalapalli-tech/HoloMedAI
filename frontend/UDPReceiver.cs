@@ -40,15 +40,15 @@ public class UDPReceiver : MonoBehaviour
     [System.Serializable]
     private class InteractPayload
     {
-        public string action;
-        public string command;
-        public string state;
-        public float dx;
-        public float dy;
-        public float dz;
-        public float scale;
-        public float delta;
-        public float value;
+        public string action = null;
+        public string command = null;
+        public string state = null;
+        public float dx = 0f;
+        public float dy = 0f;
+        public float dz = 0f;
+        public float scale = 0f;
+        public float delta = 0f;
+        public float value = 0f;
     }
 
     void Start()

@@ -81,7 +81,7 @@ class LandmarkMath:
         if hasattr(lm, "x") and hasattr(lm, "y"):
             z = getattr(lm, "z", 0.0)
             return Point3D(float(lm.x), float(lm.y), float(z))
-        elif isinstance(lm, (list, tuple)):
+        elif isinstance(lm, (list, tuple)) and len(lm) >= 2:
             z = lm[2] if len(lm) > 2 else 0.0
             return Point3D(float(lm[0]), float(lm[1]), float(z))
         elif isinstance(lm, dict):

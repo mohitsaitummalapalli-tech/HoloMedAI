@@ -275,7 +275,7 @@ namespace HoloMedAI.Gestures
                 }
 
                 // -------------------------------------------------------------
-                // Phase 3: Virtual Slicing & Dissection
+                // Phase 3: Virtual Slicing & Dissection (Gated by OrganSlicer.IsSlicingActive)
                 // -------------------------------------------------------------
                 case "SLICE":
                 case "SLICING":
@@ -286,15 +286,22 @@ namespace HoloMedAI.Gestures
                 case "DISSECT":
                 case "SLICE_DEPTH":
                 {
+                    OrganSlicer activeSlicer = UnityEngine.Object.FindAnyObjectByType<OrganSlicer>();
+                    if (activeSlicer != null && !activeSlicer.IsSlicingActive)
+                    {
+                        Log(GestureLogLevel.DEBUG, $"[Router] Ignored '{cmdType}' while OrganSlicer.IsSlicingActive is false.");
+                        break;
+                    }
+
                     float depth = command.payload != null ? command.payload.value : command.value;
                     Log(GestureLogLevel.INFO, $"[Router] SLICE command received (Depth delta: {depth:F4}).");
-                    if (Mathf.Abs(depth) > 0.0001f)
+                    if (activeSlicer != null && Mathf.Abs(depth) > 0.0001f)
+                    {
+                        activeSlicer.UpdateSliceRealtime(depth, 0f);
+                    }
+                    else if (Mathf.Abs(depth) > 0.0001f)
                     {
                         VirtualSlicingController.Instance?.ApplyDepthDelta(depth);
-                    }
-                    else
-                    {
-                        VirtualSlicingController.Instance?.CommitIncision();
                     }
                     break;
                 }

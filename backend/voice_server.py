@@ -10,6 +10,7 @@ Features:
 - Transmits commands over UDP port 5053 to Unity's VoiceCommandReceiver.
 """
 
+import importlib
 import json
 import socket
 import sys
@@ -18,7 +19,7 @@ import types
 
 # Ensure PyAudio is available; if missing, inject SoundDevice compatibility shim
 try:
-    import pyaudio
+    importlib.import_module("pyaudio")
 except ImportError:
     try:
         import sounddevice as sd
@@ -86,9 +87,9 @@ except ImportError:
                 pass
 
         pyaudio_mod = types.ModuleType("pyaudio")
-        pyaudio_mod.PyAudio = PyAudioShim
-        pyaudio_mod.paInt16 = 8
-        pyaudio_mod.get_sample_size = lambda fmt: 2
+        setattr(pyaudio_mod, "PyAudio", PyAudioShim)
+        setattr(pyaudio_mod, "paInt16", 8)
+        setattr(pyaudio_mod, "get_sample_size", lambda fmt: 2)
         sys.modules["pyaudio"] = pyaudio_mod
     except Exception as ex:
         print(f"[ULTRON WARNING] Could not initialize audio shim: {ex}")

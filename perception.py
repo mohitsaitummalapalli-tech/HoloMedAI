@@ -22,7 +22,7 @@ import socket
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 import cv2
 import numpy as np
@@ -46,6 +46,7 @@ try:
     import websockets
     HAS_WEBSOCKETS = True
 except ImportError:
+    websockets = None
     HAS_WEBSOCKETS = False
 
 
@@ -62,7 +63,7 @@ class PerceptionIPCDispatcher:
         self._ws_server = None
         self._running = True
 
-        if HAS_WEBSOCKETS:
+        if HAS_WEBSOCKETS and websockets is not None:
             self._start_ws_server_thread()
 
     def _start_ws_server_thread(self):
@@ -81,6 +82,8 @@ class PerceptionIPCDispatcher:
                     self.ws_clients.discard(websocket)
 
             async def _serve():
+                if websockets is None:
+                    return
                 try:
                     server = await websockets.serve(_handler, "127.0.0.1", self.ws_port)
                     await server.wait_closed()

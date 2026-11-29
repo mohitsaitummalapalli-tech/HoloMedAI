@@ -15,8 +15,6 @@ Features:
 
 import json
 import socket
-import sys
-import threading
 import time
 from typing import Optional, Dict, Any
 
@@ -25,6 +23,7 @@ try:
     import serial.tools.list_ports
     SERIAL_AVAILABLE = True
 except ImportError:
+    serial = None
     SERIAL_AVAILABLE = False
     print("[HoloMed Hardware] 'pyserial' not installed. Running in simulation mode.")
 
@@ -56,7 +55,7 @@ class HoloMedHardwareBridge:
 
     def find_esp32_port(self) -> Optional[str]:
         """Auto-detects USB-to-UART / ESP32 serial COM port."""
-        if not SERIAL_AVAILABLE:
+        if not SERIAL_AVAILABLE or serial is None:
             return None
 
         try:
@@ -186,7 +185,7 @@ class HoloMedHardwareBridge:
         self.running = True
         selected_port = self.port or self.find_esp32_port()
 
-        if not selected_port or self.simulation_mode:
+        if not selected_port or self.simulation_mode or not SERIAL_AVAILABLE or serial is None:
             print("[HoloMed Hardware] No physical ESP32 detected on serial ports.")
             self.run_simulation()
             return

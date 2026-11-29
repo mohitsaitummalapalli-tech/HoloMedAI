@@ -106,6 +106,50 @@ public class VoiceCommandReceiver : MonoBehaviour
 
     private Transform TargetTransform => targetRoot != null ? targetRoot : transform;
 
+#if UNITY_EDITOR
+    private void OnValidate()
+    {
+        if (targetRoot == null)
+        {
+            GameObject heartObj = GameObject.Find("Heart");
+            targetRoot = heartObj != null ? heartObj.transform : transform;
+        }
+        if (organSlicer == null)
+        {
+            organSlicer = TargetTransform.GetComponent<OrganSlicer>() ?? FindAnyObjectByType<OrganSlicer>();
+        }
+        if (organStateManager == null)
+        {
+            organStateManager = TargetTransform.GetComponent<OrganStateManager>() ?? FindAnyObjectByType<OrganStateManager>();
+        }
+        if (vitalsManager == null)
+        {
+            vitalsManager = FindAnyObjectByType<VitalsSimulationManager>();
+        }
+    }
+
+    private void Reset()
+    {
+        if (targetRoot == null)
+        {
+            GameObject heartObj = GameObject.Find("Heart");
+            targetRoot = heartObj != null ? heartObj.transform : transform;
+        }
+        if (organSlicer == null)
+        {
+            organSlicer = TargetTransform.GetComponent<OrganSlicer>() ?? FindAnyObjectByType<OrganSlicer>();
+        }
+        if (organStateManager == null)
+        {
+            organStateManager = TargetTransform.GetComponent<OrganStateManager>() ?? FindAnyObjectByType<OrganStateManager>();
+        }
+        if (vitalsManager == null)
+        {
+            vitalsManager = FindAnyObjectByType<VitalsSimulationManager>();
+        }
+    }
+#endif
+
     private void Awake()
     {
         initialPosition = TargetTransform.localPosition;

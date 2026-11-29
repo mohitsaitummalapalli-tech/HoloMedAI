@@ -13,7 +13,6 @@ Verifies that:
 import os
 import socket
 import sys
-import time
 
 # Ensure workspace root and python folder are in sys.path
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

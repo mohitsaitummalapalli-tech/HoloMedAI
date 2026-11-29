@@ -15,16 +15,15 @@ Streams rich JSON payloads over UDP Port 5053 to Unity.
 """
 
 import argparse
-import json
-import math
 import os
 import sys
 import time
 import urllib.request
 from collections import deque
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import cv2
+import numpy as np
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
@@ -102,7 +101,7 @@ def ensure_model_exists(target_dir: Optional[str] = None) -> str:
 
 
 def put_outlined_text(
-    img: cv2.Mat,
+    img: np.ndarray,
     text: str,
     pos: Tuple[int, int],
     font_face: int,
@@ -211,7 +210,7 @@ class HoloMedGestureEngine:
                 self.recent_events.appendleft((time.time(), event))
                 print(f"[UDP -> Unity {self.udp_port}] Action: {event.action:<16} Params: {event.parameters}")
 
-    def _draw_hand_skeleton(self, frame: cv2.Mat, landmarks: List[Any], handedness: str = "Right") -> None:
+    def _draw_hand_skeleton(self, frame: np.ndarray, landmarks: List[Any], handedness: str = "Right") -> None:
         """Draws glowing joints, skeleton connection lines, and spatial interaction reticles."""
         h, w, _ = frame.shape
         coords: List[Tuple[int, int]] = []
@@ -251,7 +250,7 @@ class HoloMedGestureEngine:
                 ix, iy = coords[8]
                 cv2.drawMarker(frame, (ix, iy), (0, 240, 255), cv2.MARKER_CROSS, 24, 2, cv2.LINE_AA)
                 cv2.circle(frame, (ix, iy), 18, (0, 240, 255), 1, cv2.LINE_AA)
-                label = ev.parameters.get("measurement_label", "AI Caliper")
+                label = (ev.parameters or {}).get("measurement_label", "AI Caliper")
                 put_outlined_text(frame, f"[POINT] {label}", (ix + 20, iy - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (0, 240, 255), 1)
 
         if coords:
@@ -259,7 +258,7 @@ class HoloMedGestureEngine:
             label_text = f"[{handedness.upper()}]"
             put_outlined_text(frame, label_text, (wx - 25, wy + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, (0, 0, 0), 3)
 
-    def _render_hud(self, frame: cv2.Mat, hand_count: int) -> None:
+    def _render_hud(self, frame: np.ndarray, hand_count: int) -> None:
         """Renders high-contrast telemetry dashboard over a dark alpha box."""
         h, w, _ = frame.shape
         overlay = frame.copy()
@@ -301,11 +300,12 @@ class HoloMedGestureEngine:
                 y_cursor += 20
 
                 # Parameter details
+                params = g.parameters or {}
                 if g.action == "DRAG":
-                    param_text = f"dx: {g.parameters.get('delta_x', 0):+.3f}, dy: {g.parameters.get('delta_y', 0):+.3f}"
+                    param_text = f"dx: {params.get('delta_x', 0):+.3f}, dy: {params.get('delta_y', 0):+.3f}"
                     put_outlined_text(frame, param_text, (25, y_cursor), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 255, 180), 1)
                 elif g.action == "POINT":
-                    param_text = f"Dist: {g.parameters.get('estimated_distance_mm', 0)} mm | Vol: {g.parameters.get('estimated_volume_ml', 0)} mL"
+                    param_text = f"Dist: {params.get('estimated_distance_mm', 0)} mm | Vol: {params.get('estimated_volume_ml', 0)} mL"
                     put_outlined_text(frame, param_text, (25, y_cursor), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 240, 255), 1)
                 else:
                     put_outlined_text(frame, f"Confidence: {int(g.confidence * 100)}%", (25, y_cursor), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 255, 180), 1)

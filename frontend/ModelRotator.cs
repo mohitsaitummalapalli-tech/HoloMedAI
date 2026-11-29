@@ -5,7 +5,7 @@ namespace HoloMedAI.Gestures
 {
     /// <summary>
     /// HoloMed AI - Buttery Smooth 3D Model Rotator
-    /// File: frontend/ModelRotator.cs (Mirrored from Assets/Scripts/ModelRotator.cs)
+    /// File: Assets/Scripts/ModelRotator.cs
     /// 
     /// Features:
     /// - Continuous spherical linear interpolation (Quaternion.Slerp) on Update()
@@ -61,6 +61,26 @@ namespace HoloMedAI.Gestures
         private Quaternion initialRotation;
         private Quaternion targetRotation;
         private bool isInitialized = false;
+
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            if (targetModel == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetModel = heartObj != null ? heartObj.transform : transform;
+            }
+        }
+
+        private void Reset()
+        {
+            if (targetModel == null)
+            {
+                GameObject heartObj = GameObject.Find("Heart");
+                targetModel = heartObj != null ? heartObj.transform : transform;
+            }
+        }
+#endif
 
         private void Awake()
         {
@@ -151,6 +171,14 @@ namespace HoloMedAI.Gestures
                 targetModel.localRotation = initialRotation;
             }
             Debug.Log("[ModelRotator] Rotation reset to initial baseline.");
+        }
+
+        public void SyncTargetToTransform()
+        {
+            if (targetModel != null)
+            {
+                targetRotation = targetModel.localRotation;
+            }
         }
     }
 }

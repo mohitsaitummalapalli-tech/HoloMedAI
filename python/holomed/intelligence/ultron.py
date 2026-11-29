@@ -13,7 +13,7 @@ import logging
 import re
 import socket
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger("holomed.intelligence.ultron")
 if not logger.handlers:

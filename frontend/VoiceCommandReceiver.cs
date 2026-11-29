@@ -10,14 +10,17 @@ using UnityEngine;
 
 /// <summary>
 /// HoloMed AI - Voice Command & AI Intent Receiver
-/// File: frontend/VoiceCommandReceiver.cs
+/// File: Assets/VoiceCommandReceiver.cs
 /// 
-/// Phase 1: The AI & Visual Core
+/// Phase 1, 3 & 4: AI Speech Core, Slicing & Live DICOM Volumetric Integration
 /// 
 /// Listens on UDP Port 5052 (Voice & AI Core) and routes commands to:
 /// 1. OrganStateManager: Layer visibility toggles and Pathology (Healthy vs Diseased) states.
-/// 2. Clinical Queries: Captures and displays "ai_speech_response" for medical questions.
-/// 3. Transform Animations: Additive rotations, highlights, and reset triggers.
+/// 2. DICOMVolumeLoader: Live DICOM 3D scans and radiological Window Leveling (WL / WW).
+/// 3. OrganSlicer: Dynamic surgical cross-section incision / cutaway.
+/// 4. VitalsSimulationManager: Patient physiological response to disease and surgical incision.
+/// 5. Clinical Queries: Captures and displays "ai_speech_response" for medical questions.
+/// 6. Transform Animations: Additive rotations, highlights, and reset triggers.
 /// </summary>
 public class VoiceCommandReceiver : MonoBehaviour
 {
@@ -49,8 +52,11 @@ public class VoiceCommandReceiver : MonoBehaviour
     }
 
     [Header("Network Configuration")]
-    [Tooltip("UDP Port for Voice Commands (Default: 5052, Gestures use 5053)")]
-    public int port = 5052;
+    [Tooltip("UDP Port for Voice Commands (Default: 5053, Gestures use 5052)")]
+    public int port = 5053;
+
+    [Header("Voice Nervous System Events")]
+    public UnityEngine.Events.UnityEvent OnResetModel = new UnityEngine.Events.UnityEvent();
 
     [Header("Target Hologram & State Manager")]
     [Tooltip("Target Organ Transform. Defaults to this GameObject.")]
@@ -58,6 +64,15 @@ public class VoiceCommandReceiver : MonoBehaviour
 
     [Tooltip("Reference to OrganStateManager for Layer & Pathology toggles. Auto-resolved if empty.")]
     public OrganStateManager organStateManager;
+
+    [Tooltip("Reference to OrganSlicer for surgical cross-section cuts")]
+    public OrganSlicer organSlicer;
+
+    [Tooltip("Reference to VitalsSimulationManager for patient vitals simulation and trauma events")]
+    public VitalsSimulationManager vitalsManager;
+
+    [Tooltip("Reference to DICOMVolumeLoader for live 3D scan rendering and window leveling")]
+    public DICOMVolumeLoader dicomLoader;
 
     [Header("Visual Feedback Settings")]
     public Color highlightColor = Color.yellow;
@@ -77,6 +92,7 @@ public class VoiceCommandReceiver : MonoBehaviour
     public static event Action<string> OnAiSpeechGenerated;
 
     private readonly ConcurrentQueue<string> incomingQueue = new ConcurrentQueue<string>();
+    private readonly ConcurrentQueue<Action> mainThreadActions = new ConcurrentQueue<Action>();
     private readonly List<RendererSnapshot> rendererSnapshots = new List<RendererSnapshot>();
     private Thread receiveThread;
     private UdpClient udpClient;
@@ -84,17 +100,55 @@ public class VoiceCommandReceiver : MonoBehaviour
     private Coroutine rotationCoroutine;
     private Coroutine highlightCoroutine;
     private Vector3 initialPosition;
-    [Tooltip("Reference to VitalsSimulationManager for patient vitals simulation and trauma events")]
-    public VitalsSimulationManager vitalsManager;
-
-    [Tooltip("Reference to DICOMVolumeLoader for live 3D scan rendering and window leveling")]
-    public DICOMVolumeLoader dicomLoader;
-
     private Quaternion initialRotation;
     private Vector3 initialScale;
     private float lastPacketTime = 0f;
 
     private Transform TargetTransform => targetRoot != null ? targetRoot : transform;
+
+#if UNITY_EDITOR
+    private void OnValidate()
+    {
+        if (targetRoot == null)
+        {
+            GameObject heartObj = GameObject.Find("Heart");
+            targetRoot = heartObj != null ? heartObj.transform : transform;
+        }
+        if (organSlicer == null)
+        {
+            organSlicer = TargetTransform.GetComponent<OrganSlicer>() ?? FindAnyObjectByType<OrganSlicer>();
+        }
+        if (organStateManager == null)
+        {
+            organStateManager = TargetTransform.GetComponent<OrganStateManager>() ?? FindAnyObjectByType<OrganStateManager>();
+        }
+        if (vitalsManager == null)
+        {
+            vitalsManager = FindAnyObjectByType<VitalsSimulationManager>();
+        }
+    }
+
+    private void Reset()
+    {
+        if (targetRoot == null)
+        {
+            GameObject heartObj = GameObject.Find("Heart");
+            targetRoot = heartObj != null ? heartObj.transform : transform;
+        }
+        if (organSlicer == null)
+        {
+            organSlicer = TargetTransform.GetComponent<OrganSlicer>() ?? FindAnyObjectByType<OrganSlicer>();
+        }
+        if (organStateManager == null)
+        {
+            organStateManager = TargetTransform.GetComponent<OrganStateManager>() ?? FindAnyObjectByType<OrganStateManager>();
+        }
+        if (vitalsManager == null)
+        {
+            vitalsManager = FindAnyObjectByType<VitalsSimulationManager>();
+        }
+    }
+#endif
 
     private void Awake()
     {
@@ -105,24 +159,24 @@ public class VoiceCommandReceiver : MonoBehaviour
         if (organStateManager == null)
         {
             organStateManager = TargetTransform.GetComponent<OrganStateManager>();
-            if (organStateManager == null) organStateManager = FindFirstObjectByType<OrganStateManager>();
+            if (organStateManager == null) organStateManager = FindAnyObjectByType<OrganStateManager>();
         }
 
         if (organSlicer == null)
         {
             organSlicer = TargetTransform.GetComponent<OrganSlicer>();
-            if (organSlicer == null) organSlicer = FindFirstObjectByType<OrganSlicer>();
+            if (organSlicer == null) organSlicer = FindAnyObjectByType<OrganSlicer>();
         }
 
         if (vitalsManager == null)
         {
-            vitalsManager = FindFirstObjectByType<VitalsSimulationManager>();
+            vitalsManager = FindAnyObjectByType<VitalsSimulationManager>();
         }
 
         if (dicomLoader == null)
         {
             dicomLoader = TargetTransform.GetComponent<DICOMVolumeLoader>();
-            if (dicomLoader == null) dicomLoader = FindFirstObjectByType<DICOMVolumeLoader>();
+            if (dicomLoader == null) dicomLoader = FindAnyObjectByType<DICOMVolumeLoader>();
         }
 
         CacheRendererStates();
@@ -136,6 +190,19 @@ public class VoiceCommandReceiver : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.F1) || Input.GetKeyDown(KeyCode.H))
         {
             showOnScreenHUD = !showOnScreenHUD;
+        }
+
+        // Execute queued main thread actions securely
+        while (mainThreadActions.TryDequeue(out Action action))
+        {
+            try
+            {
+                action?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[VoiceCommandReceiver] Action execution error: {ex.Message}");
+            }
         }
 
         // Process queued UDP packets on Unity Main Thread
@@ -153,7 +220,7 @@ public class VoiceCommandReceiver : MonoBehaviour
         receiveThread = new Thread(ReceiveLoop)
         {
             IsBackground = true,
-            Name = "HoloMedVoiceUdpListener_5052"
+            Name = "HoloMedVoiceUdpListener_5053"
         };
         receiveThread.Start();
 
@@ -164,7 +231,9 @@ public class VoiceCommandReceiver : MonoBehaviour
     {
         try
         {
-            udpClient = new UdpClient(port);
+            udpClient = new UdpClient();
+            udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            udpClient.Client.Bind(new IPEndPoint(IPAddress.Any, port));
             IPEndPoint sender = new IPEndPoint(IPAddress.Any, 0);
 
             while (isRunning)
@@ -268,21 +337,35 @@ public class VoiceCommandReceiver : MonoBehaviour
                     HandleHighlight(payload);
                     break;
 
+                case "ENABLE_SLICE":
                 case "SECTION_VIEW":
                 case "SLICE":
                 case "CUT":
-                    if (organSlicer != null)
+                    mainThreadActions.Enqueue(() =>
                     {
-                        organSlicer.ExecuteSlice();
-                    }
-                    else if (organStateManager != null)
+                        if (organSlicer != null)
+                        {
+                            organSlicer.ExecuteSlice();
+                        }
+                        else if (organStateManager != null)
+                        {
+                            organStateManager.isSectionCutawayActive = !organStateManager.isSectionCutawayActive;
+                        }
+                        if (vitalsManager != null)
+                        {
+                            vitalsManager.TriggerTraumaSpike("Voice Surgical Incision", 1.2f);
+                        }
+                    });
+                    break;
+
+                case "DISABLE_SLICE":
+                    mainThreadActions.Enqueue(() =>
                     {
-                        organStateManager.isSectionCutawayActive = !organStateManager.isSectionCutawayActive;
-                    }
-                    if (vitalsManager != null)
-                    {
-                        vitalsManager.TriggerTraumaSpike("Voice Surgical Incision", 1.2f);
-                    }
+                        if (organSlicer != null)
+                        {
+                            organSlicer.ResetSlice();
+                        }
+                    });
                     break;
 
                 case "LOAD_DICOM_SERIES":
@@ -304,9 +387,14 @@ public class VoiceCommandReceiver : MonoBehaviour
                     break;
 
                 case "RESET":
-                    HandleReset();
-                    if (vitalsManager != null) vitalsManager.ResetVitals();
-                    if (organSlicer != null) organSlicer.ResetSlice();
+                    mainThreadActions.Enqueue(() =>
+                    {
+                        Debug.Log("<color=#00E5FF><b>[ULTRON]</b></color> Executing RESET on Main Thread.");
+                        OnResetModel?.Invoke();
+                        HandleReset();
+                        if (vitalsManager != null) vitalsManager.ResetVitals();
+                        if (organSlicer != null) organSlicer.ResetSlice();
+                    });
                     break;
 
                 default:

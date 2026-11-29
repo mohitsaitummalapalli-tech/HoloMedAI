@@ -28,7 +28,7 @@ Strict 21-landmark geometric rules for single-hand interaction:
 import math
 import time
 from collections import deque
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from .utils import (
     GestureDebouncer,

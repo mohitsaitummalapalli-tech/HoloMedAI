@@ -85,10 +85,19 @@ sysinfo.txt
 # OS / Editor
 .DS_Store
 Thumbs.db
+.vs/
+**/.vs/
 .vscode/
 **/.vscode/
 .idea/
 **/.idea/
+
+# Runtime / Local Databases & Logs
+*.sqlite
+*.db
+reports_cache.json
+task-*.log
+output.txt
 
 # Hardware Tools & Drivers
 HoloMedAI Hardware/bin/

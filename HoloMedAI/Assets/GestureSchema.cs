@@ -89,6 +89,17 @@ namespace HoloMedAI.Gestures
         public float distanceDelta;
         public string direction;
         public float magnitude;
+
+        // Knife-slice stream fields (UDP 5052 KNIFE_TRAIL / KNIFE_CUT)
+        public string gesture;
+        public float x;
+        public float y;
+        public bool active;
+        public bool swiping;
+        public float start_x;
+        public float start_y;
+        public float end_x;
+        public float end_y;
     }
 
     #endregion

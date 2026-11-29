@@ -24,6 +24,12 @@ public class MouseRotator : MonoBehaviour
 
     private void Update()
     {
+        if (HoloMedAI.Anatomy.SlicedPieceController.Instance != null &&
+            HoloMedAI.Anatomy.SlicedPieceController.Instance.isActiveAndEnabled)
+        {
+            return;
+        }
+
         // Only rotate while the left mouse button is held.
         if (!Input.GetMouseButton(0))
             return;
