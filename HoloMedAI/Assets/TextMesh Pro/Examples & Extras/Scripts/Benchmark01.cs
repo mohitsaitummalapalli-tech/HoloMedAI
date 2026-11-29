@@ -14,7 +14,9 @@ namespace TMPro.Examples
         public Font TextMeshFont;
 
         private TextMeshPro m_textMeshPro;
+#pragma warning disable 0169
         private TextContainer m_textContainer;
+#pragma warning restore 0169
         private TextMesh m_textMesh;
 
         private const string label01 = "The <#0050FF>count is: </color>{0}";

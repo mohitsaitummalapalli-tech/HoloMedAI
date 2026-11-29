@@ -25,6 +25,8 @@ wheels/
 venv/
 ENV/
 .env
+.env.local
+.env.*.local
 
 # Unity Temporary & Cache Folders
 [Ll]ibrary/

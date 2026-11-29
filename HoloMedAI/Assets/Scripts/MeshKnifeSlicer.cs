@@ -361,7 +361,8 @@ namespace HoloMedAI.Anatomy
                     piece.runtimeMesh.vertexCount < 4 ||
                     piece.renderer == null ||
                     !piece.renderer.enabled ||
-                    piece.renderer.bounds.size.magnitude < minPieceDiagonal)
+                    piece.renderer.bounds.size.magnitude < minPieceDiagonal ||
+                    !WorldBoundsStraddlesPlane(piece.renderer.bounds, worldPlanePoint, unitWorldNormal))
                 {
                     nextPieces.Add(piece);
                     continue;
@@ -1102,6 +1103,15 @@ namespace HoloMedAI.Anatomy
             return targetCamera != null ? targetCamera : Camera.main;
         }
 
+        private static bool WorldBoundsStraddlesPlane(Bounds worldBounds, Vector3 worldPoint, Vector3 unitWorldNormal)
+        {
+            Vector3 c = worldBounds.center;
+            Vector3 e = worldBounds.extents;
+            float centerDist = Vector3.Dot(c - worldPoint, unitWorldNormal);
+            float projectedExtent = Mathf.Abs(unitWorldNormal.x * e.x) + Mathf.Abs(unitWorldNormal.y * e.y) + Mathf.Abs(unitWorldNormal.z * e.z);
+            return (centerDist - projectedExtent) < -1e-4f && (centerDist + projectedExtent) > 1e-4f;
+        }
+
         private static bool MeshStraddlesPlane(Mesh mesh, Vector3 localPoint, Vector3 localNormal)
         {
             Bounds b = mesh.bounds;
@@ -1126,11 +1136,16 @@ namespace HoloMedAI.Anatomy
             positiveMesh = null;
             negativeMesh = null;
 
+            if (sourceMesh == null || sourceMesh.subMeshCount == 0 || !MeshStraddlesPlane(sourceMesh, localPoint, localNormal))
+            {
+                return false;
+            }
+
             Vector3[] srcVerts = sourceMesh.vertices;
             Vector3[] srcNormals = sourceMesh.normals;
             Vector2[] srcUvs = sourceMesh.uv;
             int vertCount = srcVerts.Length;
-            if (vertCount == 0 || sourceMesh.subMeshCount == 0) return false;
+            if (vertCount == 0) return false;
 
             bool hasNormals = srcNormals != null && srcNormals.Length == vertCount;
             bool hasUvs = srcUvs != null && srcUvs.Length == vertCount;
@@ -1374,8 +1389,9 @@ namespace HoloMedAI.Anatomy
         }
 
         /// <summary>
-        /// Projects boundary segments onto the cut plane's 2D orthonormal basis, stitches closed loops,
-        /// simplifies micro-segments, and triangulates Submesh 1 caps (Ear Clipping + Centroid Fan fallback).
+        /// Projects boundary segments onto the cut plane's 2D orthonormal basis, welds intersection vertices
+        /// via spatial integer-grid hashing, stitches multi-loop contours (e.g. bilateral chambers) with exact
+        /// 2D Shoelace signed area, and triangulates Submesh 1 caps with verified opposing outward windings.
         /// </summary>
         private static void BuildSolidCapsFromBoundarySegments(
             List<Vector3> segmentPairs,
@@ -1391,9 +1407,25 @@ namespace HoloMedAI.Anatomy
             Vector3 tangentU = Vector3.Cross(refAxis, planeNormal).normalized;
             Vector3 tangentV = Vector3.Cross(planeNormal, tangentU).normalized;
 
-            // Quantize points into spatial vertex table (O(E) stitching)
-            const float quantScale = 4000f;
-            Dictionary<Vector3Int, int> pointToId = new Dictionary<Vector3Int, int>(segmentPairs.Count);
+            // Pre-compute planar extents for scale-adaptive integer-grid spatial hashing
+            float rawMinU = float.MaxValue, rawMaxU = float.MinValue;
+            float rawMinV = float.MaxValue, rawMaxV = float.MinValue;
+            for (int i = 0; i < segmentPairs.Count; i++)
+            {
+                Vector3 rel = segmentPairs[i] - planeOrigin;
+                float u = Vector3.Dot(rel, tangentU);
+                float v = Vector3.Dot(rel, tangentV);
+                if (u < rawMinU) rawMinU = u;
+                if (u > rawMaxU) rawMaxU = u;
+                if (v < rawMinV) rawMinV = v;
+                if (v > rawMaxV) rawMaxV = v;
+            }
+            float sliceSpan = Mathf.Max(0.01f, Mathf.Max(rawMaxU - rawMinU, rawMaxV - rawMinV));
+            float weldCell = Mathf.Max(1e-5f, sliceSpan * 1.5e-4f);
+            float invWeldCell = 1f / weldCell;
+
+            // Quantize and weld intersection vertices onto the cut plane via spatial integer-grid hashing
+            Dictionary<Vector2Int, int> cellToId = new Dictionary<Vector2Int, int>(segmentPairs.Count);
             List<Vector2> pts2D = new List<Vector2>(segmentPairs.Count);
             List<Vector3> pts3D = new List<Vector3>(segmentPairs.Count);
 
@@ -1402,15 +1434,34 @@ namespace HoloMedAI.Anatomy
                 Vector3 rel = worldPt - planeOrigin;
                 float u = Vector3.Dot(rel, tangentU);
                 float v = Vector3.Dot(rel, tangentV);
-                Vector3Int key = new Vector3Int(
-                    Mathf.RoundToInt(u * quantScale),
-                    Mathf.RoundToInt(v * quantScale),
-                    0);
-                if (pointToId.TryGetValue(key, out int id)) return id;
+                int qx = Mathf.RoundToInt(u * invWeldCell);
+                int qy = Mathf.RoundToInt(v * invWeldCell);
+                Vector2Int key = new Vector2Int(qx, qy);
+                if (cellToId.TryGetValue(key, out int id)) return id;
+
+                // Also check immediate 3x3 neighboring grid cells within weldCell radius to eliminate UV/boundary cracks
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        if (dx == 0 && dy == 0) continue;
+                        if (cellToId.TryGetValue(new Vector2Int(qx + dx, qy + dy), out int neighborId))
+                        {
+                            Vector2 existing = pts2D[neighborId];
+                            if ((existing.x - u) * (existing.x - u) + (existing.y - v) * (existing.y - v) <= weldCell * weldCell * 2.25f)
+                            {
+                                cellToId[key] = neighborId;
+                                return neighborId;
+                            }
+                        }
+                    }
+                }
+
                 id = pts2D.Count;
-                pointToId[key] = id;
-                pts2D.Add(new Vector2(u, v));
-                pts3D.Add(worldPt);
+                cellToId[key] = id;
+                Vector2 p2 = new Vector2(u, v);
+                pts2D.Add(p2);
+                pts3D.Add(planeOrigin + tangentU * u + tangentV * v);
                 return id;
             }
 
@@ -1434,11 +1485,52 @@ namespace HoloMedAI.Anatomy
                 AddEdge(idB, idA);
             }
 
-            // Walk closed contour loops
+            // Heal any isolated odd-degree boundary endpoints caused by mesh seam tolerances
+            List<int> oddVertices = new List<int>(16);
+            foreach (var kv in adjacency)
+            {
+                if ((kv.Value.Count & 1) == 1) oddVertices.Add(kv.Key);
+            }
+            if (oddVertices.Count >= 2)
+            {
+                float maxStitchSq = Mathf.Pow(Mathf.Max(weldCell * 8f, sliceSpan * 0.015f), 2f);
+                bool[] paired = new bool[oddVertices.Count];
+                for (int i = 0; i < oddVertices.Count; i++)
+                {
+                    if (paired[i]) continue;
+                    int va = oddVertices[i];
+                    int bestJ = -1;
+                    float bestSq = maxStitchSq;
+                    for (int j = i + 1; j < oddVertices.Count; j++)
+                    {
+                        if (paired[j]) continue;
+                        int vb = oddVertices[j];
+                        if (adjacency[va].Contains(vb)) continue;
+                        float dSq = Vector2.SqrMagnitude(pts2D[va] - pts2D[vb]);
+                        if (dSq < bestSq)
+                        {
+                            bestSq = dSq;
+                            bestJ = j;
+                        }
+                    }
+                    if (bestJ >= 0)
+                    {
+                        int vb = oddVertices[bestJ];
+                        paired[i] = true;
+                        paired[bestJ] = true;
+                        AddEdge(va, vb);
+                        AddEdge(vb, va);
+                    }
+                }
+            }
+
+            // Walk all disconnected closed contour loops (e.g. left & right ventricular chambers)
             HashSet<long> usedEdges = new HashSet<long>();
             List<List<int>> loops = new List<List<int>>();
 
             long MakeEdgeKey(int a, int b) => ((long)Mathf.Min(a, b) << 32) | (uint)Mathf.Max(a, b);
+            float simplifyMinSq = Mathf.Pow(Mathf.Max(1e-5f, sliceSpan * 0.002f), 2f);
+            float closeGapMaxSq = Mathf.Pow(Mathf.Max(weldCell * 8f, sliceSpan * 0.02f), 2f);
 
             foreach (var kv in adjacency)
             {
@@ -1453,6 +1545,7 @@ namespace HoloMedAI.Anatomy
                     int prev = startNode;
                     int curr = nextNode;
                     usedEdges.Add(MakeEdgeKey(startNode, nextNode));
+                    bool closedCleanly = false;
 
                     int safety = 0;
                     while (curr != startNode && safety++ < 16384)
@@ -1461,20 +1554,42 @@ namespace HoloMedAI.Anatomy
                         if (!adjacency.TryGetValue(curr, out List<int> adj) || adj.Count == 0) break;
 
                         int chosen = -1;
-                        for (int k = 0; k < adj.Count; k++)
+                        if (adj.Count == 2)
                         {
-                            int cand = adj[k];
-                            if (cand == prev && adj.Count > 1) continue;
-                            if (!usedEdges.Contains(MakeEdgeKey(curr, cand)))
+                            for (int k = 0; k < adj.Count; k++)
                             {
-                                chosen = cand;
-                                break;
+                                int cand = adj[k];
+                                if (cand == prev) continue;
+                                if (!usedEdges.Contains(MakeEdgeKey(curr, cand)))
+                                {
+                                    chosen = cand;
+                                    break;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // At T-junction/multi-branch nodes, prefer continuing along minimum turning angle
+                            Vector2 incomingDir = (pts2D[curr] - pts2D[prev]).normalized;
+                            float bestAlign = -2f;
+                            for (int k = 0; k < adj.Count; k++)
+                            {
+                                int cand = adj[k];
+                                if (cand == prev) continue;
+                                if (usedEdges.Contains(MakeEdgeKey(curr, cand))) continue;
+                                Vector2 outDir = (pts2D[cand] - pts2D[curr]).normalized;
+                                float align = Vector2.Dot(incomingDir, outDir);
+                                if (cand == startNode && loop.Count >= 3) align += 0.25f;
+                                if (align > bestAlign)
+                                {
+                                    bestAlign = align;
+                                    chosen = cand;
+                                }
                             }
                         }
 
                         if (chosen < 0)
                         {
-                            // Close loop cleanly if returning to startNode
                             for (int k = 0; k < adj.Count; k++)
                             {
                                 if (adj[k] == startNode)
@@ -1491,38 +1606,61 @@ namespace HoloMedAI.Anatomy
                         curr = chosen;
                     }
 
-                    if (loop.Count >= 3)
+                    if (curr == startNode)
                     {
-                        loops.Add(SimplifyLoopCollinear(loop, pts2D, 0.0008f, 384));
+                        closedCleanly = true;
+                    }
+                    else if (loop.Count >= 3 && Vector2.SqrMagnitude(pts2D[loop[loop.Count - 1]] - pts2D[startNode]) <= closeGapMaxSq)
+                    {
+                        closedCleanly = true;
+                    }
+
+                    if (closedCleanly && loop.Count >= 3)
+                    {
+                        List<int> simplified = SimplifyLoopCollinear(loop, pts2D, simplifyMinSq, 384);
+                        if (simplified.Count >= 3)
+                        {
+                            loops.Add(simplified);
+                        }
                     }
                 }
             }
 
             // Normalize planar UVs relative to loop bounds
-            float minU = float.MaxValue, maxU = float.MinValue, minV = float.MaxValue, maxV = float.MinValue;
-            for (int i = 0; i < pts2D.Count; i++)
-            {
-                Vector2 p = pts2D[i];
-                if (p.x < minU) minU = p.x;
-                if (p.x > maxU) maxU = p.x;
-                if (p.y < minV) minV = p.y;
-                if (p.y > maxV) maxV = p.y;
-            }
-            float spanU = Mathf.Max(0.01f, maxU - minU);
-            float spanV = Mathf.Max(0.01f, maxV - minV);
+            float spanU = Mathf.Max(0.01f, rawMaxU - rawMinU);
+            float spanV = Mathf.Max(0.01f, rawMaxV - rawMinV);
 
             Vector3 posCapNormal = -planeNormal;
             Vector3 negCapNormal = planeNormal;
+            float minLoopArea = sliceSpan * sliceSpan * 1e-6f;
+
+            void EmitVerifiedTri(List<int> targetTris, List<Vector3> verts, int ia, int ib, int ic, Vector3 expectedNormal)
+            {
+                Vector3 cross = Vector3.Cross(verts[ib] - verts[ia], verts[ic] - verts[ia]);
+                if (Vector3.Dot(cross, expectedNormal) >= 0f)
+                {
+                    targetTris.Add(ia);
+                    targetTris.Add(ib);
+                    targetTris.Add(ic);
+                }
+                else
+                {
+                    targetTris.Add(ia);
+                    targetTris.Add(ic);
+                    targetTris.Add(ib);
+                }
+            }
 
             for (int l = 0; l < loops.Count; l++)
             {
                 List<int> loopIds = loops[l];
                 if (loopIds.Count < 3) continue;
 
+                // Exact 2D Shoelace signed area per disconnected loop
                 float signedArea = ComputeSignedArea2D(loopIds, pts2D);
-                if (Mathf.Abs(signedArea) < 1e-6f) continue;
+                if (Mathf.Abs(signedArea) < minLoopArea) continue;
 
-                // Ensure CCW order in (tangentU, tangentV) where cross(uAxis, vAxis) = planeNormal
+                // Ensure CCW order in (tangentU, tangentV) where cross(uAxis, vAxis) = +planeNormal
                 if (signedArea < 0f)
                 {
                     loopIds.Reverse();
@@ -1545,7 +1683,7 @@ namespace HoloMedAI.Anatomy
                     centroid3D += wp;
                     centroid2D += p2;
 
-                    Vector2 uv = new Vector2((p2.x - minU) / spanU, (p2.y - minV) / spanV);
+                    Vector2 uv = new Vector2((p2.x - rawMinU) / spanU, (p2.y - rawMinV) / spanV);
 
                     posIndices[i] = posVerts.Count;
                     posVerts.Add(wp);
@@ -1558,14 +1696,14 @@ namespace HoloMedAI.Anatomy
                     negUvs.Add(uv);
                 }
 
-                // Triangulate loop cleanly with Ear Clipping; fallback cleanly to Centroid Fan if degenerate
+                // Triangulate loop cleanly with Ear Clipping; fallback cleanly to Centroid Fan if self-intersecting/degenerate
                 List<int> localTris = new List<int>((n - 2) * 3);
                 if (!TryEarClipCCW(loop2D, localTris))
                 {
                     localTris.Clear();
                     centroid3D /= n;
                     centroid2D /= n;
-                    Vector2 cUv = new Vector2((centroid2D.x - minU) / spanU, (centroid2D.y - minV) / spanV);
+                    Vector2 cUv = new Vector2((centroid2D.x - rawMinU) / spanU, (centroid2D.y - rawMinV) / spanV);
 
                     int posCenterIdx = posVerts.Count;
                     posVerts.Add(centroid3D);
@@ -1577,38 +1715,24 @@ namespace HoloMedAI.Anatomy
                     negNormals.Add(negCapNormal);
                     negUvs.Add(cUv);
 
-                    // Positive half faces -planeNormal (CW in tangentU x tangentV)
-                    // Negative half faces +planeNormal (CCW in tangentU x tangentV)
                     for (int i = 0; i < n; i++)
                     {
                         int next = (i + 1) % n;
-                        posSub1.Add(posCenterIdx);
-                        posSub1.Add(posIndices[next]);
-                        posSub1.Add(posIndices[i]);
-
-                        negSub1.Add(negCenterIdx);
-                        negSub1.Add(negIndices[i]);
-                        negSub1.Add(negIndices[next]);
+                        EmitVerifiedTri(posSub1, posVerts, posCenterIdx, posIndices[next], posIndices[i], posCapNormal);
+                        EmitVerifiedTri(negSub1, negVerts, negCenterIdx, negIndices[i], negIndices[next], negCapNormal);
                     }
                     continue;
                 }
 
-                // Emit Ear-Clipped triangles with opposite windings for Positive vs Negative half
+                // Emit Ear-Clipped triangles with verified opposite outward normals for Positive vs Negative half
                 for (int t = 0; t + 2 < localTris.Count; t += 3)
                 {
                     int a = localTris[t];
                     int b = localTris[t + 1];
                     int c = localTris[t + 2];
 
-                    // CCW (a,b,c) gives normal along +planeNormal -> Negative half outward normal
-                    negSub1.Add(negIndices[a]);
-                    negSub1.Add(negIndices[b]);
-                    negSub1.Add(negIndices[c]);
-
-                    // Reversed (a,c,b) gives normal along -planeNormal -> Positive half outward normal
-                    posSub1.Add(posIndices[a]);
-                    posSub1.Add(posIndices[c]);
-                    posSub1.Add(posIndices[b]);
+                    EmitVerifiedTri(negSub1, negVerts, negIndices[a], negIndices[b], negIndices[c], negCapNormal);
+                    EmitVerifiedTri(posSub1, posVerts, posIndices[a], posIndices[c], posIndices[b], posCapNormal);
                 }
             }
         }

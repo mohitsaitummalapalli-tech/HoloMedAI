@@ -1,0 +1,19 @@
+---
+description: Unity 6 C# and URP Shader engineering rules for HoloMedAI
+globs:
+  - "**/*.cs"
+  - "**/*.shader"
+alwaysApply: false
+---
+
+# HoloMedAI Unity C# & URP Shader Rules
+
+Follow `AGENTS.md` strictly when editing any `.cs` or `.shader` file:
+
+- **Target Runtime & Scene Safety:** Unity 6 (`6000.5.9f1`, `.NET Standard 2.1`, URP). NEVER hand-edit `HoloMedAI/Assets/Scenes/SampleScene.unity` YAML or add unrequested Canvas/HUD GameObjects.
+- **Mirror Parity:** Mirror every created or modified runtime C# script from `HoloMedAI/Assets/` or `HoloMedAI/Assets/Scripts/` to `frontend/` and verify zero diff mismatches.
+- **Field & Namespace Preservation:** Keep existing namespaces (`HoloMedAI.Anatomy`, `HoloMedAI.Gestures`, `HoloMedAI.Core`, `HoloMedAI`, or global where already present) and existing `[SerializeField]` names. Initialize unassigned serialized fields (`= null;` / `= 0f;`) so Roslyn compiles with `0` warnings.
+- **Mesh Slicing (`MeshKnifeSlicer.cs`):** Preserve O(1) AABB-vs-Plane early-out culling, spatial integer-grid intersection welding, multi-loop 2D Shoelace area + Ear Clipping/Centroid Fan caps on Submesh 1 with verified outward normals, `RecenterMeshVertices`, and `BoxCollider` selection.
+- **Smoothing & Biophysics (`SlicedPieceController.cs`, `HoloMedBioPhysicsKernel.cs`):** Use exponential damping (`1f - Mathf.Exp(-lambda * Time.deltaTime)`) for frame-rate-independent SLERP/LERP motion and preserve RK4 / Kalman / physiological constants.
+- **URP Shaders:** Declare every exposed material property identically inside `CBUFFER_START(UnityPerMaterial) ... CBUFFER_END` for SRP Batcher compatibility.
+- **Compile Gate:** Verify Roslyn Editor (`/define:UNITY_EDITOR`) and Runtime builds exit `0` with `0` errors and `0` warnings.

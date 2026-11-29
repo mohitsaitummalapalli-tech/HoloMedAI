@@ -1,0 +1,15 @@
+---
+description: Python vision, gesture, voice, and data backend rules for HoloMedAI
+globs:
+  - "**/*.py"
+alwaysApply: false
+---
+
+# HoloMedAI Python Backend Rules
+
+Follow `AGENTS.md` strictly when editing any `.py` file:
+
+- **Vision Performance (`backend/hand_tracker.py`):** Maintain the zero-queue `_ThreadedCameraGrabber` (`640x480 @ 30 FPS`, `CAP_PROP_BUFFERSIZE=1`), `320x240` `cv2.LUT` enhancement (`_enhance_for_detection`), `VisionRunningMode.VIDEO` (`detect_for_video` with strictly monotonic integer `timestamp_ms`), and zero-copy `cv2.LINE_8` overlay drawing. Target `25-30 FPS` when 1 or 2 hands are tracked.
+- **Filtering & Geometry:** Use `OneEuroFilter(min_cutoff=1.2, beta=0.06, d_cutoff=1.0)` on fingertip `(x, y)`, grab cursor `(x, y)`, and rotation deltas, and PCA `2x2` covariance orthogonal regression for `KNIFE_CUT` chords. Reset filters cleanly on mode exit or `>= 2` missed frames.
+- **Static Analysis Hygiene:** Never annotate arrays with deprecated `cv2.Mat` (use `np.ndarray`). Guard all optional imports (`pydicom`, `serial`, `sounddevice`, `speech_recognition`, `websockets`) with `None` fallbacks and explicit `is not None` checks so `pyright --project pyrightconfig.json` reports `0` errors.
+- **Verification Gate:** Run `py_compile` on all non-venv `.py` files and `pyright` before finishing.

@@ -47,6 +47,8 @@ namespace HoloMedAI.Anatomy
         [SerializeField] private float minWholeScale = 0.25f;
         [SerializeField] private float maxWholeScale = 4.0f;
         [SerializeField] private float handDragSmoothSpeed = 24f;
+        [SerializeField] private float mouseDragSmoothSpeed = 28f;
+        [SerializeField] private float rotationSmoothSpeed = 22f;
 
         private Transform selectedPiece;
         private bool isIsolateMode;
@@ -59,6 +61,13 @@ namespace HoloMedAI.Anatomy
         private bool rightMouseDragging;
         private Vector2 rightMousePrevPos;
         private float rightDragDepth;
+        private bool hasMouseDragTarget;
+        private Vector3 mouseDragTargetWorldPos;
+
+        // Smooth frame-rate-independent Quaternion SLERP rotation state
+        private bool hasRotTarget;
+        private Transform rotTargetTransform;
+        private Quaternion targetWorldRotation = Quaternion.identity;
 
         // Single-hand pinch-grab state
         private bool handGrabActive;
@@ -95,6 +104,10 @@ namespace HoloMedAI.Anatomy
         {
             handGrabActive = false;
             hasHandGrabTarget = false;
+            rightMouseDragging = false;
+            hasMouseDragTarget = false;
+            hasRotTarget = false;
+            rotTargetTransform = null;
             ClearAllHighlights();
         }
 
@@ -129,11 +142,15 @@ namespace HoloMedAI.Anatomy
                 isIsolateMode = false;
                 handGrabActive = false;
                 hasHandGrabTarget = false;
+                rightMouseDragging = false;
+                hasMouseDragTarget = false;
+                hasRotTarget = false;
+                rotTargetTransform = null;
             }
 
             HandleKeyboardInput();
             HandleMouseInput();
-            UpdateHandGrabSmoothing();
+            UpdatePieceTransformSmoothing();
         }
 
         /// <summary>
@@ -148,6 +165,10 @@ namespace HoloMedAI.Anatomy
                 isIsolateMode = false;
                 handGrabActive = false;
                 hasHandGrabTarget = false;
+                rightMouseDragging = false;
+                hasMouseDragTarget = false;
+                hasRotTarget = false;
+                rotTargetTransform = null;
                 cachedSlotBaseColors.Clear();
                 return;
             }
@@ -168,6 +189,13 @@ namespace HoloMedAI.Anatomy
                     selectedPiece = null;
                     handGrabActive = false;
                     hasHandGrabTarget = false;
+                    rightMouseDragging = false;
+                    hasMouseDragTarget = false;
+                    if (rotTargetTransform != ResolveWholeHeartTarget())
+                    {
+                        hasRotTarget = false;
+                        rotTargetTransform = null;
+                    }
                     if (isIsolateMode)
                     {
                         isIsolateMode = false;
@@ -185,6 +213,10 @@ namespace HoloMedAI.Anatomy
         {
             handGrabActive = false;
             hasHandGrabTarget = false;
+            rightMouseDragging = false;
+            hasMouseDragTarget = false;
+            hasRotTarget = false;
+            rotTargetTransform = null;
             isIsolateMode = false;
             ClearPieceHighlight(selectedPiece);
             selectedPiece = null;
@@ -205,6 +237,10 @@ namespace HoloMedAI.Anatomy
 
             if (selectedPiece == validated) return;
 
+            rightMouseDragging = false;
+            hasMouseDragTarget = false;
+            hasRotTarget = false;
+            rotTargetTransform = null;
             ClearPieceHighlight(selectedPiece);
             selectedPiece = validated;
 
@@ -365,7 +401,7 @@ namespace HoloMedAI.Anatomy
             if (float.IsNaN(dx) || float.IsInfinity(dx)) dx = 0f;
             if (float.IsNaN(dy) || float.IsInfinity(dy)) dy = 0f;
 
-            ApplyCameraSpaceRotation(selectedPiece, -dx * gestureRotateSpeed, dy * gestureRotateSpeed);
+            QueueCameraSpaceRotation(selectedPiece, -dx * gestureRotateSpeed, dy * gestureRotateSpeed);
         }
 
         /// <summary>
@@ -434,16 +470,14 @@ namespace HoloMedAI.Anatomy
 
                         if (HasSelection)
                         {
-                            ApplyCameraSpaceRotation(selectedPiece, yawDeg, pitchDeg);
+                            QueueCameraSpaceRotation(selectedPiece, yawDeg, pitchDeg);
                         }
                         else
                         {
                             Transform wholeTarget = ResolveWholeHeartTarget();
                             if (wholeTarget != null)
                             {
-                                ApplyCameraSpaceRotation(wholeTarget, yawDeg, pitchDeg);
-                                ModelRotator rotator = wholeTarget.GetComponent<ModelRotator>() ?? ModelRotator.Instance;
-                                rotator?.SyncTargetToTransform();
+                                QueueCameraSpaceRotation(wholeTarget, yawDeg, pitchDeg);
                             }
                         }
                     }
@@ -487,13 +521,20 @@ namespace HoloMedAI.Anatomy
                     rightMouseDragging = true;
                     rightMousePrevPos = pointerPx;
                     rightDragDepth = Mathf.Max(0.2f, Vector3.Dot(selectedPiece.position - cam.transform.position, cam.transform.forward));
+                    mouseDragTargetWorldPos = selectedPiece.position;
+                    hasMouseDragTarget = true;
                 }
             }
             else if (rightMouseDragging && IsMouseHeld(1) && HasSelection)
             {
                 Vector3 prevWorld = cam.ScreenToWorldPoint(new Vector3(rightMousePrevPos.x, rightMousePrevPos.y, rightDragDepth));
                 Vector3 currWorld = cam.ScreenToWorldPoint(new Vector3(pointerPx.x, pointerPx.y, rightDragDepth));
-                selectedPiece.position += (currWorld - prevWorld);
+                if (!hasMouseDragTarget)
+                {
+                    mouseDragTargetWorldPos = selectedPiece.position;
+                }
+                mouseDragTargetWorldPos += (currWorld - prevWorld);
+                hasMouseDragTarget = true;
                 rightMousePrevPos = pointerPx;
             }
             else if (rightMouseDragging && (WasMouseReleasedThisFrame(1) || !IsMouseHeld(1)))
@@ -523,23 +564,68 @@ namespace HoloMedAI.Anatomy
             }
         }
 
-        private void UpdateHandGrabSmoothing()
+        private void UpdatePieceTransformSmoothing()
         {
-            if (!handGrabActive || !hasHandGrabTarget || selectedPiece == null) return;
+            // 1. Frame-rate-independent exponential 3D drag damping (hand pinch-grab & right-mouse pan)
+            if (selectedPiece != null)
+            {
+                if (handGrabActive && hasHandGrabTarget)
+                {
+                    float dragAlpha = 1f - Mathf.Exp(-Mathf.Max(1f, handDragSmoothSpeed) * Time.deltaTime);
+                    selectedPiece.position = Vector3.Lerp(selectedPiece.position, handGrabTargetWorldPos, dragAlpha);
+                }
+                else if (hasMouseDragTarget)
+                {
+                    float dragAlpha = 1f - Mathf.Exp(-Mathf.Max(1f, mouseDragSmoothSpeed) * Time.deltaTime);
+                    selectedPiece.position = Vector3.Lerp(selectedPiece.position, mouseDragTargetWorldPos, dragAlpha);
+                    if (!rightMouseDragging && Vector3.SqrMagnitude(selectedPiece.position - mouseDragTargetWorldPos) < 1e-8f)
+                    {
+                        selectedPiece.position = mouseDragTargetWorldPos;
+                        hasMouseDragTarget = false;
+                    }
+                }
+            }
+            else
+            {
+                hasMouseDragTarget = false;
+            }
 
-            float t = 1f - Mathf.Exp(-Mathf.Max(1f, handDragSmoothSpeed) * Time.deltaTime);
-            selectedPiece.position = Vector3.Lerp(selectedPiece.position, handGrabTargetWorldPos, t);
+            // 2. Frame-rate-independent exponential Quaternion SLERP rotation damping (hand & mouse)
+            if (hasRotTarget && rotTargetTransform != null)
+            {
+                float rotAlpha = 1f - Mathf.Exp(-Mathf.Max(1f, rotationSmoothSpeed) * Time.deltaTime);
+                rotTargetTransform.rotation = Quaternion.Slerp(rotTargetTransform.rotation, targetWorldRotation, rotAlpha);
+
+                if (rotTargetTransform == ResolveWholeHeartTarget())
+                {
+                    ModelRotator rotator = rotTargetTransform.GetComponent<ModelRotator>() ?? ModelRotator.Instance;
+                    rotator?.SyncTargetToTransform();
+                }
+
+                if (Quaternion.Angle(rotTargetTransform.rotation, targetWorldRotation) < 0.02f)
+                {
+                    rotTargetTransform.rotation = targetWorldRotation;
+                    hasRotTarget = false;
+                }
+            }
         }
 
-        private void ApplyCameraSpaceRotation(Transform target, float yawDeg, float pitchDeg)
+        private void QueueCameraSpaceRotation(Transform target, float yawDeg, float pitchDeg)
         {
             if (target == null) return;
             Camera cam = ResolveCamera();
             Vector3 upAxis = cam != null ? cam.transform.up : Vector3.up;
             Vector3 rightAxis = cam != null ? cam.transform.right : Vector3.right;
 
-            target.Rotate(upAxis, yawDeg, Space.World);
-            target.Rotate(rightAxis, pitchDeg, Space.World);
+            if (!hasRotTarget || rotTargetTransform != target)
+            {
+                rotTargetTransform = target;
+                targetWorldRotation = target.rotation;
+                hasRotTarget = true;
+            }
+
+            Quaternion deltaRot = Quaternion.AngleAxis(yawDeg, upAxis) * Quaternion.AngleAxis(pitchDeg, rightAxis);
+            targetWorldRotation = (deltaRot * targetWorldRotation).normalized;
         }
 
         private void ApplyPieceVisibilityAndHighlight()

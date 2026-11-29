@@ -1,0 +1,38 @@
+# Automatic line-ending normalization
+* text=auto
+
+# Explicit LF line endings for scripts, configs, shaders, and docs
+*.py     text eol=lf
+*.sh     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.json   text eol=lf
+*.md     text eol=lf
+*.mdc    text eol=lf
+*.shader text eol=lf
+*.hlsl   text eol=lf
+*.cginc  text eol=lf
+
+# Unity C# and PowerShell scripts
+*.cs     text eol=lf
+*.ps1    text eol=crlf
+
+# Binary assets
+*.png          binary
+*.jpg          binary
+*.jpeg         binary
+*.obj          binary
+*.fbx          binary
+*.blend        binary
+*.task         binary
+*.unitypackage binary
+*.ttf          binary
+*.psd          binary
+*.dll          binary
+*.exe          binary
+
+# Git LFS Template (keep commented unless `git lfs install` is initialized in repo hooks)
+# *.obj filter=lfs diff=lfs merge=lfs -text
+# *.fbx filter=lfs diff=lfs merge=lfs -text
+# *.task filter=lfs diff=lfs merge=lfs -text
+# *.unitypackage filter=lfs diff=lfs merge=lfs -text

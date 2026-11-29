@@ -1,17 +1,13 @@
-# HoloMedAI Workspace Rules
+# HoloMedAI — Antigravity IDE Rules
 
-## Architecture & Pipeline
-- **Unity Project (`HoloMedAI/`):** Unity 6 (`6000.5.9f1`, `.NET Standard 2.1`) with Universal Render Pipeline (URP), `Custom/CrossSectionHeart` shader, and Unity UI / TextMeshPro (`TMPro`).
-- **Python Backend (`backend/`, `main.py`, `perception.py`, `python/holomed/`):**
-  - **Hand Tracking (UDP `5052`):** OpenCV + MediaPipe hand tracker (`backend/hand_tracker.py`, `perception.py`, `main.py --mode vision`) received on the Unity side by `GestureReceiver.cs`.
-  - **Voice / Ultron (UDP `5053`):** Voice listener and AI intent pipeline (`main.py --mode voice --port 5053`, `backend/voice_server.py`, `backend/voice_assistant.py`) received by `VoiceCommandReceiver.cs`.
-  - **Process & In-App UI Controls:** `HoloMedProcessController` and `HoloMedInAppControls` (`HoloMedAI.Core`) manage external Python subprocesses and `WebCamTexture` / Voice UI controls cleanly, releasing locks and killing process trees on `OnDisable` and `OnApplicationQuit`.
+All canonical architecture, UDP `5052`/`5053` schemas, 1-Euro/PCA/RK4/Shoelace math invariants, and Git safety rules are defined in [AGENTS.md](./AGENTS.md). Follow [AGENTS.md](./AGENTS.md) strictly alongside these IDE checks.
 
-## Code & Sync Rules
-- **Mirror Sync:** Keep `HoloMedAI/Assets/` (`Assets/` and `Assets/Scripts/`) synced with `frontend/` whenever any mirrored C# script is created or modified, and verify parity with `Compare-Object`.
-- **Namespaces:** Preserve existing namespaces across scripts (`HoloMedAI.Anatomy`, `HoloMedAI.Gestures`, `HoloMedAI.Core`, `HoloMedAI`, and global namespace where already used such as `OrganSlicer`, `VoiceCommandReceiver`, `OrganStateManager`, `OneClickHeartSetup`).
-- **Scoped Edits:** Avoid unrelated refactors; preserve existing comments, docstrings, and Inspector-serialized field names.
-- **Material/Shader Flow:** `OneClickHeartSetup.cs` initializes `HeartMaterial.mat` with `Universal Render Pipeline/Lit` and `Heart_Diffuse.png`; `OrganSlicer` transitions the runtime renderer material instance to `Custom/CrossSectionHeart` when slicing begins.
+## Core Safeguards
+- **No Unrequested Scene/UI Changes:** Do NOT create Canvas/HUD objects or hand-edit `HoloMedAI/Assets/Scenes/SampleScene.unity` YAML.
+- **Mirror Sync:** Keep `HoloMedAI/Assets/` (`Assets/` and `Assets/Scripts/`) synced with `frontend/` for every created or modified runtime `.cs` script and confirm with `Compare-Object`.
+- **Shader Compliance:** Keep `Assets/Shaders/*.shader` SRP-Batcher clean (`CBUFFER_START(UnityPerMaterial)`).
 
-## Verification
-- After C# edits, sync modified files to `frontend/` and run Roslyn (`csc.dll`) compilation checks against Unity 6 `netstandard.dll`, `UnityEngine/*.dll`, and `Library/ScriptAssemblies/*.dll` (excluding `Assembly-CSharp*.dll` and `TutorialInfo/`) for both `/define:UNITY_EDITOR` and Runtime (`Editor/` excluded) configurations, confirming 0 compile errors.
+## Verification Gate (Run Before Finishing / Pushing)
+1. Run Roslyn (`C:\Program Files\Unity\Hub\Editor\6000.5.9f1\Editor\Data\DotNetSdk\dotnet.exe exec ...\Roslyn\bincore\csc.dll`) Editor (`/define:UNITY_EDITOR`) and Runtime (`Editor/` excluded) checks with full warnings visible (`0` errors, `0` warnings).
+2. Run `py_compile` on all non-venv `.py` files and `pyright --project pyrightconfig.json` (`0` errors, `0` warnings).
+3. Verify `git status`, `.gitignore` hygiene, and max staged file size `< 95 MB`.

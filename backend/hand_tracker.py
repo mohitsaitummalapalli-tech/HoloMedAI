@@ -227,6 +227,63 @@ def is_open_palm(hand_landmarks, min_extended_fingers: int = 4) -> bool:
     return extended_count >= min_extended_fingers
 
 
+class OneEuroFilter:
+    """
+    Adaptive 1-Euro low-pass filter (Casiez et al., CHI 2012).
+    Suppresses stationary hover tremor at min_cutoff while raising dynamic cutoff
+    proportionally to speed (beta) for near-zero-lag fast swipes and drags.
+    """
+
+    def __init__(self, min_cutoff: float = 1.2, beta: float = 0.06, d_cutoff: float = 1.0) -> None:
+        self.min_cutoff = float(min_cutoff)
+        self.beta = float(beta)
+        self.d_cutoff = float(d_cutoff)
+        self._x_prev: Optional[float] = None
+        self._dx_prev: float = 0.0
+        self._t_prev: Optional[float] = None
+
+    @staticmethod
+    def _smoothing_factor(dt: float, cutoff: float) -> float:
+        tau = 1.0 / (2.0 * math.pi * max(1e-4, cutoff))
+        return 1.0 / (1.0 + tau / dt)
+
+    def reset(self) -> None:
+        self._x_prev = None
+        self._dx_prev = 0.0
+        self._t_prev = None
+
+    def filter(self, value: float, timestamp: float) -> float:
+        x = float(value)
+        t = float(timestamp)
+        if self._t_prev is None or self._x_prev is None:
+            self._x_prev = x
+            self._dx_prev = 0.0
+            self._t_prev = t
+            return x
+
+        dt = t - self._t_prev
+        if dt <= 1e-4:
+            return self._x_prev
+        if dt > 0.5:
+            self._x_prev = x
+            self._dx_prev = 0.0
+            self._t_prev = t
+            return x
+
+        dx = (x - self._x_prev) / dt
+        a_d = self._smoothing_factor(dt, self.d_cutoff)
+        dx_hat = a_d * dx + (1.0 - a_d) * self._dx_prev
+
+        cutoff = self.min_cutoff + self.beta * abs(dx_hat)
+        a = self._smoothing_factor(dt, cutoff)
+        x_hat = a * x + (1.0 - a) * self._x_prev
+
+        self._x_prev = x_hat
+        self._dx_prev = dx_hat
+        self._t_prev = t
+        return x_hat
+
+
 class _ThreadedCameraGrabber:
     """
     Zero-queue background daemon camera reader.
@@ -424,6 +481,9 @@ class HoloMedHandTracker:
         self.knife_max_step_jump: float = 0.45
         self.missed_tracking_frames: int = 0
         self.knife_trail_points: List[Tuple[float, float]] = []
+        self.knife_stroke_points: List[Tuple[float, float]] = []
+        self._knife_filter_x = OneEuroFilter(min_cutoff=1.2, beta=0.06, d_cutoff=1.0)
+        self._knife_filter_y = OneEuroFilter(min_cutoff=1.2, beta=0.06, d_cutoff=1.0)
 
         # Single-hand Pinch-Grab ("PIECE_GRAB" / "PIECE_DRAG" / "PIECE_RELEASE") tracking state
         self.grab_piece_active: bool = False
@@ -431,6 +491,8 @@ class HoloMedHandTracker:
         self.grab_smooth_x: Optional[float] = None
         self.grab_smooth_y: Optional[float] = None
         self.grab_last_sent_pos: Optional[Tuple[float, float]] = None
+        self._grab_filter_x = OneEuroFilter(min_cutoff=1.2, beta=0.06, d_cutoff=1.0)
+        self._grab_filter_y = OneEuroFilter(min_cutoff=1.2, beta=0.06, d_cutoff=1.0)
         self.last_grab_release_time: float = 0.0
         self.last_rotate_time: float = 0.0
         self.grab_suppress_cooldown: float = 0.45
@@ -440,14 +502,16 @@ class HoloMedHandTracker:
         self.send_interval: float = 0.033  # ~30 Hz UDP send rate
         self._last_timestamp_ms: int = 0
 
-        # Sensitivity, Dead-Zone & LERP Parameters
+        # Sensitivity, Dead-Zone & 1-Euro Filtering Parameters
         self.rotation_sensitivity: float = 2.5
         self.rotation_deadzone: float = 0.0035  # Soft-knee Euclidean dead-zone for micro-tremor suppression
-        self.rot_lerp_alpha: float = 0.45       # Responsive EMA/LERP smoothing coefficient during active motion
-        self.rot_decay_factor: float = 0.75     # Exponential deceleration decay factor when hand stops
+        self.rot_lerp_alpha: float = 0.45       # Preserved tuning attribute
+        self.rot_decay_factor: float = 0.75     # Preserved tuning attribute
         self.max_rot_delta: float = 0.08        # Maximum per-frame displacement clamp against tracking spikes
-        self.smooth_dx: float = 0.0             # LERP-smoothed X displacement
-        self.smooth_dy: float = 0.0             # LERP-smoothed Y displacement
+        self.smooth_dx: float = 0.0             # 1-Euro filtered X displacement
+        self.smooth_dy: float = 0.0             # 1-Euro filtered Y displacement
+        self._rot_filter_dx = OneEuroFilter(min_cutoff=1.2, beta=0.06, d_cutoff=1.0)
+        self._rot_filter_dy = OneEuroFilter(min_cutoff=1.2, beta=0.06, d_cutoff=1.0)
 
         self.prev_palm_pos: Optional[Tuple[float, float, float]] = None
         self.prev_palm_roll: Optional[float] = None
@@ -552,6 +616,8 @@ class HoloMedHandTracker:
             self.prev_palm_roll = None
             self.smooth_dx = 0.0
             self.smooth_dy = 0.0
+            self._rot_filter_dx.reset()
+            self._rot_filter_dy.reset()
 
             if self.pinch_active:
                 self.send_command({
@@ -621,6 +687,8 @@ class HoloMedHandTracker:
             self.prev_palm_roll = None
             self.smooth_dx = 0.0
             self.smooth_dy = 0.0
+            self._rot_filter_dx.reset()
+            self._rot_filter_dy.reset()
 
         # Case 2: Exactly One Active Hand Tracking (Fist hand explicitly ignored)
         elif len(active_hands) == 1:
@@ -635,6 +703,8 @@ class HoloMedHandTracker:
                     # Strictly isolated KNIFE_MODE (resets rotation smoother so hand never spins heart)
                     self.smooth_dx = 0.0
                     self.smooth_dy = 0.0
+                    self._rot_filter_dx.reset()
+                    self._rot_filter_dy.reset()
                     self.prev_palm_pos = None
                     self.prev_palm_roll = None
 
@@ -643,13 +713,8 @@ class HoloMedHandTracker:
                     raw_x = max(0.0, min(1.0, float(getattr(tip, "x", 0.5))))
                     raw_y = max(0.0, min(1.0, float(getattr(tip, "y", 0.5))))
 
-                    if self.knife_smooth_x is None or self.knife_smooth_y is None:
-                        self.knife_smooth_x = raw_x
-                        self.knife_smooth_y = raw_y
-                    else:
-                        alpha_k = 0.55
-                        self.knife_smooth_x = (1.0 - alpha_k) * self.knife_smooth_x + alpha_k * raw_x
-                        self.knife_smooth_y = (1.0 - alpha_k) * self.knife_smooth_y + alpha_k * raw_y
+                    self.knife_smooth_x = max(0.0, min(1.0, self._knife_filter_x.filter(raw_x, current_time)))
+                    self.knife_smooth_y = max(0.0, min(1.0, self._knife_filter_y.filter(raw_y, current_time)))
 
                     status_info["knife_x"] = self.knife_smooth_x
                     status_info["knife_y"] = self.knife_smooth_y
@@ -691,6 +756,8 @@ class HoloMedHandTracker:
                         # Single-hand Pinch-Grab mode: keep last smoothed point steady while waiting out un-pinch debounce
                         self.smooth_dx = 0.0
                         self.smooth_dy = 0.0
+                        self._rot_filter_dx.reset()
+                        self._rot_filter_dy.reset()
                         self.prev_palm_pos = None
                         self.prev_palm_roll = None
 
@@ -699,13 +766,8 @@ class HoloMedHandTracker:
                             raw_gx = max(0.0, min(1.0, float(px)))
                             raw_gy = max(0.0, min(1.0, float(py)))
 
-                            if self.grab_smooth_x is None or self.grab_smooth_y is None:
-                                self.grab_smooth_x = raw_gx
-                                self.grab_smooth_y = raw_gy
-                            else:
-                                alpha_g = 0.55
-                                self.grab_smooth_x = (1.0 - alpha_g) * self.grab_smooth_x + alpha_g * raw_gx
-                                self.grab_smooth_y = (1.0 - alpha_g) * self.grab_smooth_y + alpha_g * raw_gy
+                            self.grab_smooth_x = max(0.0, min(1.0, self._grab_filter_x.filter(raw_gx, current_time)))
+                            self.grab_smooth_y = max(0.0, min(1.0, self._grab_filter_y.filter(raw_gy, current_time)))
 
                         status_info["grab_x"] = self.grab_smooth_x
                         status_info["grab_y"] = self.grab_smooth_y
@@ -745,6 +807,7 @@ class HoloMedHandTracker:
 
                         target_dx = 0.0
                         target_dy = 0.0
+                        has_prev_palm = self.prev_palm_pos is not None and self.prev_palm_roll is not None
 
                         if self.prev_palm_pos is not None and self.prev_palm_roll is not None:
                             d_pos_x = current_palm_x - self.prev_palm_pos[0]
@@ -775,16 +838,18 @@ class HoloMedHandTracker:
                         self.prev_palm_roll = current_palm_roll
                         self.prev_hand_pos = (current_palm_x, current_palm_y)
 
-                        # --- LERP / EMA SMOOTHING FILTER ---
-                        if abs(target_dx) > 0.0 or abs(target_dy) > 0.0:
-                            self.smooth_dx = (1.0 - self.rot_lerp_alpha) * self.smooth_dx + self.rot_lerp_alpha * target_dx
-                            self.smooth_dy = (1.0 - self.rot_lerp_alpha) * self.smooth_dy + self.rot_lerp_alpha * target_dy
+                        # --- 1-EURO ADAPTIVE FILTER ON ROTATION DELTAS ---
+                        if not has_prev_palm:
+                            self._rot_filter_dx.reset()
+                            self._rot_filter_dy.reset()
+                            self.smooth_dx = 0.0
+                            self.smooth_dy = 0.0
                         else:
-                            self.smooth_dx *= self.rot_decay_factor
-                            self.smooth_dy *= self.rot_decay_factor
-                            if abs(self.smooth_dx) < 1e-4:
+                            self.smooth_dx = self._rot_filter_dx.filter(target_dx, current_time)
+                            self.smooth_dy = self._rot_filter_dy.filter(target_dy, current_time)
+                            if target_dx == 0.0 and abs(self.smooth_dx) < 1e-4:
                                 self.smooth_dx = 0.0
-                            if abs(self.smooth_dy) < 1e-4:
+                            if target_dy == 0.0 and abs(self.smooth_dy) < 1e-4:
                                 self.smooth_dy = 0.0
 
                         rot_y = round(self.smooth_dx * self.rotation_sensitivity * 100, 2)
@@ -796,6 +861,8 @@ class HoloMedHandTracker:
                         # Single-hand pinch without knife posture does not trigger old slicing or spin jumps
                         self.smooth_dx = 0.0
                         self.smooth_dy = 0.0
+                        self._rot_filter_dx.reset()
+                        self._rot_filter_dy.reset()
                         self.prev_palm_pos = None
                         self.prev_palm_roll = None
 
@@ -807,6 +874,8 @@ class HoloMedHandTracker:
             self.prev_pinch_depth = None
             self.smooth_dx = 0.0
             self.smooth_dy = 0.0
+            self._rot_filter_dx.reset()
+            self._rot_filter_dy.reset()
 
         # Exit KNIFE_MODE immediately (zero hysteresis lag) when leaving knife posture
         if raw_candidate != "KNIFE_MODE" and (
@@ -920,6 +989,7 @@ class HoloMedHandTracker:
         in_cooldown = (current_time - self.knife_last_cut_time) < self.knife_cooldown
         if not self.knife_stroke_active:
             self.knife_trail_points.clear()
+            self.knife_stroke_points.clear()
             if tip_speed < 0.06:
                 rx, ry = self.knife_rest_anchor
                 self.knife_rest_anchor = (rx * 0.8 + kx * 0.2, ry * 0.8 + ky * 0.2)
@@ -935,8 +1005,11 @@ class HoloMedHandTracker:
                 buf_list = list(self.knife_pos_buffer)
                 self.knife_trail_points.append(self.knife_stroke_start)
                 self.knife_trail_points.extend(buf_list[anchor_idx:])
+                self.knife_stroke_points.append(self.knife_stroke_start)
+                self.knife_stroke_points.extend(buf_list[anchor_idx:])
         else:
             self.knife_stroke_end = (kx, ky)
+            self.knife_stroke_points.append((kx, ky))
             self.knife_trail_points.append((kx, ky))
             if len(self.knife_trail_points) > 18:
                 self.knife_trail_points.pop(0)
@@ -964,17 +1037,79 @@ class HoloMedHandTracker:
         self.knife_stroke_end = None
         self.knife_low_vel_frames = 0
         self.knife_trail_points.clear()
+        self.knife_stroke_points.clear()
+
+    @staticmethod
+    def _fit_stroke_pca_chord(
+        stroke_points: List[Tuple[float, float]],
+        raw_start: Tuple[float, float],
+        raw_end: Tuple[float, float],
+    ) -> Tuple[float, float, float, float]:
+        """
+        Total-least-squares (2x2 covariance PCA) line fit across stroke points.
+        Projects stroke extent onto the principal eigenvector oriented with raw_start -> raw_end
+        so tremor perpendicular to the swipe axis does not tilt the emitted cut plane.
+        """
+        rx = raw_end[0] - raw_start[0]
+        ry = raw_end[1] - raw_start[1]
+        pts = stroke_points if len(stroke_points) >= 3 else [raw_start, raw_end]
+        n = float(len(pts))
+        mx = sum(p[0] for p in pts) / n
+        my = sum(p[1] for p in pts) / n
+
+        cxx = sum((p[0] - mx) ** 2 for p in pts) / n
+        cyy = sum((p[1] - my) ** 2 for p in pts) / n
+        cxy = sum((p[0] - mx) * (p[1] - my) for p in pts) / n
+
+        if cxx + cyy <= 1e-9:
+            return raw_start[0], raw_start[1], raw_end[0], raw_end[1]
+
+        diff = cxx - cyy
+        disc = math.hypot(diff, 2.0 * cxy)
+        if abs(cxy) > 1e-12:
+            if diff >= 0.0:
+                vx = 0.5 * (diff + disc)
+                vy = cxy
+            else:
+                vx = cxy
+                vy = 0.5 * (-diff + disc)
+        else:
+            vx, vy = (1.0, 0.0) if cxx >= cyy else (0.0, 1.0)
+
+        vnorm = math.hypot(vx, vy)
+        if vnorm <= 1e-12:
+            return raw_start[0], raw_start[1], raw_end[0], raw_end[1]
+        vx /= vnorm
+        vy /= vnorm
+
+        if (rx * vx + ry * vy) < 0.0:
+            vx = -vx
+            vy = -vy
+
+        t_min = float("inf")
+        t_max = float("-inf")
+        for px, py in pts:
+            t_proj = (px - mx) * vx + (py - my) * vy
+            if t_proj < t_min:
+                t_min = t_proj
+            if t_proj > t_max:
+                t_max = t_proj
+
+        sx = max(0.0, min(1.0, mx + t_min * vx))
+        sy = max(0.0, min(1.0, my + t_min * vy))
+        ex = max(0.0, min(1.0, mx + t_max * vx))
+        ey = max(0.0, min(1.0, my + t_max * vy))
+        return sx, sy, ex, ey
 
     def _commit_or_discard_knife_stroke(self, current_time: float, min_commit_travel: Optional[float] = None) -> None:
-        """Commits KNIFE_CUT from last valid point if travel >= min_commit_travel; otherwise discards cleanly."""
+        """Commits KNIFE_CUT from PCA-fitted swipe chord if travel >= min_commit_travel; otherwise discards cleanly."""
         if not self.knife_stroke_active or self.knife_stroke_start is None or self.knife_stroke_end is None:
             self._reset_knife_stroke_only()
             return
 
         threshold = self.knife_min_travel if min_commit_travel is None else min_commit_travel
-        x0, y0 = self.knife_stroke_start
-        x1, y1 = self.knife_stroke_end
-        travel = math.hypot(x1 - x0, y1 - y0)
+        sx, sy, ex, ey = self._fit_stroke_pca_chord(self.knife_stroke_points, self.knife_stroke_start, self.knife_stroke_end)
+        travel = math.hypot(ex - sx, ey - sy)
 
         if travel >= threshold:
             self._try_emit_knife_cut(current_time, min_travel=threshold)
@@ -1006,20 +1141,22 @@ class HoloMedHandTracker:
         self.knife_active = False
         self.knife_smooth_x = None
         self.knife_smooth_y = None
+        self._knife_filter_x.reset()
+        self._knife_filter_y.reset()
         self.knife_prev_pos = None
         self.knife_rest_anchor = None
         self.knife_low_vel_frames = 0
         self.knife_pos_buffer.clear()
         self.knife_trail_points.clear()
+        self.knife_stroke_points.clear()
 
     def _try_emit_knife_cut(self, current_time: float, min_travel: Optional[float] = None) -> None:
-        """Emits ONE crisp KNIFE_CUT packet if swipe travel distance and cooldown requirements are met."""
+        """Emits ONE crisp PCA-aligned KNIFE_CUT packet if swipe travel distance and cooldown requirements are met."""
         if not self.knife_stroke_active or self.knife_stroke_start is None or self.knife_stroke_end is None:
             self._reset_knife_stroke_only()
             return
 
-        x0, y0 = self.knife_stroke_start
-        x1, y1 = self.knife_stroke_end
+        x0, y0, x1, y1 = self._fit_stroke_pca_chord(self.knife_stroke_points, self.knife_stroke_start, self.knife_stroke_end)
         travel = math.hypot(x1 - x0, y1 - y0)
         threshold = self.knife_min_travel if min_travel is None else min_travel
 
@@ -1075,6 +1212,8 @@ class HoloMedHandTracker:
         self.grab_unpinch_frames = 0
         self.grab_smooth_x = None
         self.grab_smooth_y = None
+        self._grab_filter_x.reset()
+        self._grab_filter_y.reset()
         self.grab_last_sent_pos = None
 
     def draw_landmarks(self, frame: np.ndarray, landmarks: list, is_paused: bool = False) -> None:
@@ -1341,6 +1480,8 @@ class HoloMedHandTracker:
                             self._reset_knife_stroke_only()
                             self.knife_smooth_x = None
                             self.knife_smooth_y = None
+                            self._knife_filter_x.reset()
+                            self._knife_filter_y.reset()
                             self.knife_prev_pos = None
                             self.knife_pos_buffer.clear()
                             for sm in self.smoothers:
@@ -1353,6 +1494,8 @@ class HoloMedHandTracker:
                         self.prev_two_hand_dist = None
                         self.smooth_dx = 0.0
                         self.smooth_dy = 0.0
+                        self._rot_filter_dx.reset()
+                        self._rot_filter_dy.reset()
                         if self.pinch_active:
                             self.send_command({
                                 "action": "sys.input.interact",

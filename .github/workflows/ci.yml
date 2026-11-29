@@ -1,0 +1,161 @@
+name: HoloMedAI CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile all Python scripts (py_compile)
+        run: |
+          python - <<'PY'
+          import os, py_compile, sys
+
+          targets = ["backend", "python", "main.py", "perception.py", "HoloMedAI Hardware"]
+          checked = 0
+          errors = 0
+          for root in targets:
+              if not os.path.exists(root):
+                  continue
+              if os.path.isfile(root):
+                  try:
+                      py_compile.compile(root, doraise=True)
+                      checked += 1
+                  except Exception as exc:
+                      print(f"COMPILE ERROR: {root}: {exc}", file=sys.stderr)
+                      errors += 1
+              else:
+                  for dp, dns, fns in os.walk(root):
+                      dns[:] = [d for d in dns if d not in (".venv", "venv", "__pycache__", ".git")]
+                      for fn in sorted(fns):
+                          if fn.endswith(".py"):
+                              p = os.path.join(dp, fn)
+                              try:
+                                  py_compile.compile(p, doraise=True)
+                                  checked += 1
+                              except Exception as exc:
+                                  print(f"COMPILE ERROR: {p}: {exc}", file=sys.stderr)
+                                  errors += 1
+          print(f"Verified py_compile on {checked} Python files (errors={errors}).")
+          if errors > 0:
+              sys.exit(1)
+          PY
+
+      - name: Validate Assets/ <-> frontend/ C# mirror parity
+        run: |
+          python - <<'PY'
+          import os, sys
+
+          assets_root = os.path.join("HoloMedAI", "Assets")
+          frontend_root = "frontend"
+
+          # Pre-existing untouched legacy frontend files allowed to differ unless edited later
+          legacy_allowlist = {
+              "AnatomyIpcClient.cs",
+              "AnatomySelectionController.cs",
+              "ApplicationStateManager.cs",
+              "GestureStateManager.cs",
+              "IGestureInterfaces.cs",
+              "NavigationController.cs",
+              "OrganStateManager.cs",
+              "VitalsSimulationManager.cs",
+          }
+
+          asset_map = {}
+          for dp, dns, fns in os.walk(assets_root):
+              rel = os.path.relpath(dp, assets_root).replace("\\", "/")
+              if rel.startswith("Editor") or rel.startswith("TextMesh Pro") or rel.startswith("TutorialInfo"):
+                  continue
+              for fn in fns:
+                  if fn.endswith(".cs"):
+                      asset_map[fn] = os.path.join(dp, fn)
+
+          mismatches = []
+          checked = 0
+          # 1. All runtime scripts in Assets/Scripts/ MUST exist in frontend/ and match byte-for-byte (normalized LF)
+          scripts_dir = os.path.join(assets_root, "Scripts")
+          if os.path.isdir(scripts_dir):
+              for fn in sorted(os.listdir(scripts_dir)):
+                  if not fn.endswith(".cs"):
+                      continue
+                  fe_path = os.path.join(frontend_root, fn)
+                  src_path = os.path.join(scripts_dir, fn)
+                  if not os.path.isfile(fe_path):
+                      mismatches.append(f"MISSING IN FRONTEND: {fe_path} (expected mirror of {src_path})")
+                      continue
+                  with open(src_path, "r", encoding="utf-8-sig") as f1, open(fe_path, "r", encoding="utf-8-sig") as f2:
+                      c1 = f1.read().replace("\r\n", "\n")
+                      c2 = f2.read().replace("\r\n", "\n")
+                  checked += 1
+                  if c1 != c2:
+                      mismatches.append(f"PARITY MISMATCH: {src_path} != {fe_path}")
+
+          # 2. All other mirrored runtime scripts in frontend/ (outside legacy_allowlist) must match Assets/
+          for fn in sorted(os.listdir(frontend_root)):
+              if not fn.endswith(".cs") or fn in legacy_allowlist or fn not in asset_map:
+                  continue
+              src_path = asset_map[fn]
+              fe_path = os.path.join(frontend_root, fn)
+              if os.path.normpath(os.path.dirname(src_path)) == os.path.normpath(scripts_dir):
+                  continue
+              with open(src_path, "r", encoding="utf-8-sig") as f1, open(fe_path, "r", encoding="utf-8-sig") as f2:
+                  c1 = f1.read().replace("\r\n", "\n")
+                  c2 = f2.read().replace("\r\n", "\n")
+              checked += 1
+              if c1 != c2:
+                  mismatches.append(f"PARITY MISMATCH: {src_path} != {fe_path}")
+
+          print(f"Verified mirror parity across {checked} mirrored C# scripts.")
+          if mismatches:
+              for m in mismatches:
+                  print(m, file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Check tracked file sizes (< 95 MB) and secret hygiene
+        run: |
+          python - <<'PY'
+          import os, re, subprocess, sys
+
+          max_bytes = 95 * 1024 * 1024
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
+          failures = []
+          key_pattern = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")
+
+          for raw_path in tracked:
+              if not raw_path:
+                  continue
+              path = raw_path.decode("utf-8", errors="replace")
+              base = os.path.basename(path)
+              if base == ".env" or base.startswith(".env.") and base != ".env.example":
+                  failures.append(f"FORBIDDEN ENV FILE COMMITTED: {path}")
+              if not os.path.isfile(path):
+                  continue
+              size = os.path.getsize(path)
+              if size > max_bytes:
+                  failures.append(f"FILE EXCEEDS 95 MB ({size / (1024*1024):.2f} MB): {path}")
+              if path.endswith((".py", ".cs", ".shader", ".json", ".yml", ".yaml", ".md", ".ps1", ".ino")):
+                  with open(path, "rb") as fh:
+                      data = fh.read()
+                  if key_pattern.search(data):
+                      failures.append(f"PRIVATE KEY PATTERN DETECTED: {path}")
+
+          if failures:
+              for err in failures:
+                  print(err, file=sys.stderr)
+              sys.exit(1)
+          print("All tracked files are < 95 MB and secret-clean.")
+          PY
