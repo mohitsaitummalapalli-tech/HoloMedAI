@@ -1,0 +1,15 @@
+{
+  "name": "holomed-classroom-relay",
+  "version": "1.0.0",
+  "description": "Cloud-deployable WebSocket room relay for HoloMedAI Unity 6 Studio and Vercel 3D Web Companion",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HoloMed AI · 3D Surgical Classroom</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <!-- Fullscreen 3D Heart Viewport -->
+    <div id="viewport-wrap">
+      <canvas id="stage-canvas"></canvas>
+      <svg id="swipe-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <line id="swipe-line" x1="0" y1="0" x2="0" y2="0" visibility="hidden" />
+      </svg>
+    </div>
+
+    <!-- Top Glassmorphic Classroom Bar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <span class="pulse-dot" id="conn-dot"></span>
+        <div>
+          <div class="brand-title">HOLOMED AI</div>
+          <div class="brand-sub" id="conn-status-text">Offline · Connect to Classroom</div>
+        </div>
+      </div>
+
+      <div class="room-pills">
+        <button class="pill pill-accent" id="room-pill-btn" title="Copy Shareable Join Link">
+          <span class="pill-label">ROOM</span>
+          <strong id="room-code-label">------</strong>
+          <span class="pill-mini">COPY</span>
+        </button>
+
+        <div class="pill" id="scalpel-pill">
+          <span class="pill-label">SCALPEL</span>
+          <strong id="scalpel-holder-label">—</strong>
+        </div>
+
+        <div class="pill pill-bpm">
+          <span class="pill-label">BPM</span>
+          <strong id="bpm-readout">72</strong>
+        </div>
+
+        <button class="pill pill-btn" id="open-lobby-btn">Switch Room</button>
+        <button class="pill pill-btn" id="toggle-drawer-btn">
+          People (<span id="participant-count">0</span>)
+        </button>
+      </div>
+    </header>
+
+    <!-- Model Streaming Loader -->
+    <div id="loader-card" class="loader-card">
+      <div class="loader-title">Streaming 3D Cardiac Model…</div>
+      <div class="loader-bar-track">
+        <div class="loader-bar-fill" id="loader-bar-fill"></div>
+      </div>
+      <div class="loader-sub" id="loader-sub">Connecting to WebGL stage</div>
+    </div>
+
+    <!-- Participants & Pass-the-Scalpel Drawer -->
+    <aside id="participants-drawer" class="drawer hidden" aria-label="Classroom Participants">
+      <div class="drawer-header">
+        <span>Classroom Roster</span>
+        <button id="close-drawer-btn" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <div class="drawer-actions">
+        <button id="reclaim-scalpel-btn" class="btn-secondary hidden">Reclaim Scalpel</button>
+      </div>
+      <ul id="participants-list" class="participants-list"></ul>
+    </aside>
+
+    <!-- Bottom Surgical Toolbar -->
+    <footer class="toolbar">
+      <div class="tool-group" role="group" aria-label="Interaction Mode">
+        <button class="tool-btn active" data-mode="orbit" id="mode-orbit">Orbit</button>
+        <button class="tool-btn" data-mode="slice" id="mode-slice">Swipe-to-Slice</button>
+        <button class="tool-btn" data-mode="laser" id="mode-laser">3D Laser</button>
+      </div>
+
+      <div class="tool-divider"></div>
+
+      <div class="tool-group">
+        <button class="tool-btn" id="follow-toggle-btn" aria-pressed="true">Follow Teacher: ON</button>
+        <button class="tool-btn tool-warn" id="reset-heart-btn">Reset Heart</button>
+        <label class="bpm-control">
+          <span>BPM</span>
+          <input id="bpm-slider" type="range" min="30" max="220" step="1" value="72" />
+        </label>
+      </div>
+    </footer>
+
+    <!-- Room Join / Create Modal -->
+    <div id="lobby-modal" class="modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-badge">ANY-TO-ANY 3D CLASSROOM</div>
+        <h1>Join Surgical Session</h1>
+        <p class="modal-desc">
+          Connect directly with Unity 6 Studio or host a standalone phone/laptop session with a 6-digit Room Code.
+        </p>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>Display Name</span>
+            <input id="input-name" type="text" maxlength="32" placeholder="Dr. Patel / Medical Student" />
+          </label>
+
+          <label class="field">
+            <span>6-Digit Room Code</span>
+            <input id="input-room" type="text" maxlength="6" placeholder="E.g. H7K9P2" autocomplete="off" />
+          </label>
+
+          <details class="relay-details">
+            <summary>Relay Server URL (Auto-detected)</summary>
+            <label class="field">
+              <span>WebSocket Relay (`ws://` or `wss://`)</span>
+              <input id="input-relay" type="url" placeholder="wss://your-holomed-relay.onrender.com" />
+            </label>
+          </details>
+        </div>
+
+        <div id="lobby-error" class="lobby-error hidden"></div>
+
+        <div class="modal-actions">
+          <button id="btn-join-room" class="btn-primary">Join Room</button>
+          <button id="btn-create-room" class="btn-secondary">Create New Room (Teacher)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

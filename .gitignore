@@ -110,3 +110,11 @@ HoloMedAI Hardware/CP210x_Driver/
 
 # IDE Junctions
 holomed/
+
+# Node / Web Build Outputs
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.vercel/
+**/.vercel/

@@ -6,8 +6,10 @@ using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using HoloMedAI.Anatomy;
 using HoloMedAI.Gestures;
 using UnityEngine;
@@ -168,9 +170,141 @@ namespace HoloMedAI.Networking
         }
 
         public const int MaxPacketBytes = 4096;
+        public const int MaxCloudPacketBytes = 16384;
         private const int MaxPiecesPerUdpChunk = 8;
         private const string DiscoveryHeader = "HOLOMED_HOST";
         private const string DiscoveryVersion = "v1";
+        private const string DefaultLocalRelayUrl = "ws://127.0.0.1:8080";
+        private const string RoomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+        [Serializable]
+        private class CloudJoinOutbound
+        {
+            public string type;
+            public string room;
+            public string role;
+            public string name;
+            public string clientType;
+        }
+
+        [Serializable]
+        private class CloudSliceOutbound
+        {
+            public string type;
+            public float[] point;
+            public float[] normal;
+        }
+
+        [Serializable]
+        private class CloudTransformOutbound
+        {
+            public string type;
+            public float[] rotation;
+            public float zoom;
+            public float[] position;
+        }
+
+        [Serializable]
+        private class CloudLaserOutbound
+        {
+            public string type;
+            public bool active;
+            public float[] point;
+            public bool swiping;
+        }
+
+        [Serializable]
+        private class CloudVitalsOutbound
+        {
+            public string type;
+            public float bpm;
+            public float k;
+            public float ph;
+            public float po2;
+            public float hb;
+        }
+
+        [Serializable]
+        private class CloudTypeOnlyOutbound
+        {
+            public string type;
+        }
+
+        [Serializable]
+        private class CloudPassScalpelOutbound
+        {
+            public string type;
+            public string targetClientId;
+        }
+
+        [Serializable]
+        private class CloudSliceRecord
+        {
+            public float[] point = null;
+            public float[] normal = null;
+        }
+
+        [Serializable]
+        private class CloudLaserPayload
+        {
+            public bool active = false;
+            public float[] point = null;
+            public bool swiping = false;
+        }
+
+        [Serializable]
+        private class CloudRoomSnapshot
+        {
+            public CloudSliceRecord[] sliceHistory = null;
+            public float[] heartRotation = null;
+            public float heartZoom = 0f;
+            public float[] heartPosition = null;
+            public float bpm = 0f;
+            public float potassium = 0f;
+            public float ph = 0f;
+            public float po2 = 0f;
+            public float hb = 0f;
+            public CloudLaserPayload laserPoint = null;
+        }
+
+        [Serializable]
+        private class CloudParticipantInfo
+        {
+            public string id = null;
+            public string name = null;
+            public string role = null;
+            public string label = null;
+            public string clientType = null;
+            public bool isPresenter = false;
+        }
+
+        [Serializable]
+        private class CloudInboundMsg
+        {
+            public string type = null;
+            public string room = null;
+            public string clientId = null;
+            public string role = null;
+            public string label = null;
+            public string presenterId = null;
+            public string senderId = null;
+            public string code = null;
+            public string message = null;
+            public CloudParticipantInfo[] participants = null;
+            public CloudRoomSnapshot state = null;
+            public float[] point = null;
+            public float[] normal = null;
+            public float[] rotation = null;
+            public float zoom = 0f;
+            public float[] position = null;
+            public bool active = false;
+            public bool swiping = false;
+            public float bpm = 0f;
+            public float k = 0f;
+            public float ph = 0f;
+            public float po2 = 0f;
+            public float hb = 0f;
+        }
 
         public static NetworkHoloSync Instance { get; private set; }
 
@@ -284,18 +418,53 @@ namespace HoloMedAI.Networking
         private volatile bool loopbackTestRunning = false;
         private volatile bool pendingTeardownAfterLoopback = false;
 
+        // Cloud / LAN WebSocket Classroom state
+        [Header("Cloud Classroom Sync (WebSocket)")]
+        [SerializeField] private string configuredRelayUrl = string.Empty;
+        [SerializeField] private string activeRoomCode = string.Empty;
+        [SerializeField] private string activeRelayUrl = string.Empty;
+        [SerializeField] private bool wsConnected = false;
+        [SerializeField] private bool wsIsPresenter = false;
+        [SerializeField] private string wsParticipantLabel = string.Empty;
+        [SerializeField] private int classroomParticipantCount = 0;
+
+        private volatile bool wsActive = false;
+        private ClientWebSocket webSocket;
+        private CancellationTokenSource wsCts;
+        private readonly SemaphoreSlim wsSendSignal = new SemaphoreSlim(0);
+        private readonly ConcurrentQueue<string> wsOutboundQueue = new ConcurrentQueue<string>();
+        private readonly ConcurrentQueue<string> wsIncomingQueue = new ConcurrentQueue<string>();
+        private string wsClientId = string.Empty;
+        private string wsRoleLabel = "Student";
+        private string wsPresenterId = string.Empty;
+        private float nextCloudTransformSendTime = 0f;
+        private bool hasCloudRemoteTransform = false;
+        private Quaternion cloudTargetHeartRot = Quaternion.identity;
+        private float cloudTargetHeartZoom = 1f;
+        private Vector3 cloudTargetHeartPos = Vector3.zero;
+        private Vector3 heartRestCenterLocal = new Vector3(0f, 0.49f, 0f);
+        private Vector3 baseHeartRestLocalPos = new Vector3(0f, -0.5f, 0f);
+
         private bool hooksSubscribed = false;
 
         public SyncRole Role => currentRole;
         public SyncRole CurrentRole => currentRole;
         public bool IsHost => currentRole == SyncRole.DoctorHost;
         public bool IsClient => currentRole == SyncRole.StudentClient;
-        public bool IsConnected => currentRole == SyncRole.DoctorHost ? connectedStudentsCount > 0 : isConnected;
+        public bool IsConnected => currentRole == SyncRole.DoctorHost ? connectedStudentsCount > 0 : (isConnected || wsConnected);
         public string ConnectedHostAddress => connectedHostIp;
         public int ConnectedStudentsCount => connectedStudentsCount;
         public int PacketsSent => totalPacketsSent;
         public int PacketsReceived => totalPacketsReceived;
         public float LastRttMs => lastLoopbackRttMs;
+        public string CurrentRoomCode => activeRoomCode;
+        public string CurrentRelayUrl => activeRelayUrl;
+        public string CurrentShareUrl => BuildJoinUrl(activeRelayUrl, activeRoomCode);
+        public bool IsClassroomActive => wsActive;
+        public bool IsClassroomConnected => wsConnected;
+        public bool IsClassroomPresenter => wsIsPresenter;
+        public string CurrentParticipantLabel => wsParticipantLabel;
+        public int ClassroomParticipantCount => classroomParticipantCount;
 
         /// <summary>
         /// Assigns core Heart subsystem references from Editor setup scripts or runtime bootstrap.
@@ -530,6 +699,167 @@ namespace HoloMedAI.Networking
         }
 
         /// <summary>
+        /// Connects Unity 6 Studio to a local or cloud WebSocket Classroom room as Teacher or Student.
+        /// </summary>
+        public string StartCloudClassroom(string relayWsUrl, string roomCode, bool isTeacher)
+        {
+            ResolveSceneReferences();
+            SubscribeSubsystemHooks();
+            StopAllNetworking(resetRoleToOffline: false);
+
+            string resolvedRelay = string.IsNullOrWhiteSpace(relayWsUrl) ? ResolveDefaultRelayUrl() : relayWsUrl.Trim();
+            if (!Uri.TryCreate(resolvedRelay, UriKind.Absolute, out Uri wsUri) ||
+                (!string.Equals(wsUri.Scheme, "ws", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(wsUri.Scheme, "wss", StringComparison.OrdinalIgnoreCase)))
+            {
+                Debug.LogError($"[NetworkHoloSync] Invalid WebSocket relay URL '{resolvedRelay}'. Must start with ws:// or wss://.");
+                return string.Empty;
+            }
+
+            string normalizedRoom = ExtractRoomCode(roomCode);
+            if (string.IsNullOrEmpty(normalizedRoom))
+            {
+                if (!isTeacher)
+                {
+                    Debug.LogError("[NetworkHoloSync] Cannot join classroom without a valid 6-character alphanumeric Room Code.");
+                    return string.Empty;
+                }
+                normalizedRoom = GenerateRoomCode();
+            }
+
+            heartRestCenterLocal = ComputeHeartRestCenterLocal();
+            if (targetOrgan != null)
+            {
+                baseHeartRestLocalPos = targetOrgan.localPosition;
+            }
+
+            desiredRole = isTeacher ? SyncRole.DoctorHost : SyncRole.StudentClient;
+            currentRole = desiredRole;
+            activeRelayUrl = resolvedRelay;
+            activeRoomCode = normalizedRoom;
+            wsIsPresenter = isTeacher;
+            wsRoleLabel = isTeacher ? "Teacher" : "Student";
+            wsParticipantLabel = wsRoleLabel;
+            wsConnected = false;
+            hasCloudRemoteTransform = false;
+            classroomParticipantCount = 0;
+            HideRemoteLaserDot();
+            ResetStudentInterpolationState();
+            CaptureBaselineVitalsSnapshot();
+
+            while (wsOutboundQueue.TryDequeue(out _)) { }
+            while (wsIncomingQueue.TryDequeue(out _)) { }
+
+            wsCts = new CancellationTokenSource();
+            wsActive = true;
+            CancellationToken ct = wsCts.Token;
+
+            _ = Task.Run(() => RunCloudClassroomSessionAsync(wsUri, normalizedRoom, isTeacher, ct));
+
+            string shareUrl = BuildJoinUrl(resolvedRelay, normalizedRoom);
+            Debug.Log($"<color=#00F0FF>[HoloMed Classroom]</color> Connecting to {resolvedRelay} | Room: <b>{normalizedRoom}</b> | Role: {wsRoleLabel} | Share URL: {shareUrl}");
+            return normalizedRoom;
+        }
+
+        /// <summary>
+        /// Transfers or reclaims interactive Scalpel (slicing authority) to the specified room participant ID.
+        /// </summary>
+        public void PassScalpel(string targetClientId)
+        {
+            if (!wsActive || !wsConnected || string.IsNullOrWhiteSpace(targetClientId)) return;
+            EnqueueCloudMessage(new CloudPassScalpelOutbound
+            {
+                type = "PASS_SCALPEL",
+                targetClientId = targetClientId.Trim()
+            });
+        }
+
+        /// <summary>
+        /// Resolves the WebSocket relay URL from Inspector config, HOLOMED_RELAY_URL env var, .env file, or local fallback.
+        /// </summary>
+        public string ResolveDefaultRelayUrl()
+        {
+            if (!string.IsNullOrWhiteSpace(configuredRelayUrl)) return configuredRelayUrl.Trim();
+            string envUrl = Environment.GetEnvironmentVariable("HOLOMED_RELAY_URL");
+            if (!string.IsNullOrWhiteSpace(envUrl)) return envUrl.Trim();
+
+            string dotEnvUrl = ReadDotEnvValue("HOLOMED_RELAY_URL");
+            if (!string.IsNullOrWhiteSpace(dotEnvUrl)) return dotEnvUrl;
+            return DefaultLocalRelayUrl;
+        }
+
+        public static string GenerateRoomCode()
+        {
+            byte[] rngBytes = new byte[6];
+            using (System.Security.Cryptography.RandomNumberGenerator rng = System.Security.Cryptography.RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(rngBytes);
+            }
+            char[] chars = new char[6];
+            for (int i = 0; i < 6; i++)
+            {
+                chars[i] = RoomCodeAlphabet[rngBytes[i] % RoomCodeAlphabet.Length];
+            }
+            return new string(chars);
+        }
+
+        public static string ExtractRoomCode(string rawInput)
+        {
+            if (string.IsNullOrWhiteSpace(rawInput)) return string.Empty;
+            string candidate = rawInput.Trim();
+
+            int roomParamIdx = candidate.IndexOf("room=", StringComparison.OrdinalIgnoreCase);
+            if (roomParamIdx >= 0)
+            {
+                string tail = candidate.Substring(roomParamIdx + 5);
+                int amp = tail.IndexOf('&');
+                if (amp >= 0) tail = tail.Substring(0, amp);
+                candidate = tail.Trim();
+            }
+
+            candidate = candidate.ToUpperInvariant();
+            if (candidate.Length != 6) return string.Empty;
+            for (int i = 0; i < 6; i++)
+            {
+                char ch = candidate[i];
+                bool isAlphaNum = (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+                if (!isAlphaNum) return string.Empty;
+            }
+            return candidate;
+        }
+
+        public static string BuildJoinUrl(string relayWsUrl, string roomCode)
+        {
+            if (string.IsNullOrEmpty(roomCode)) return string.Empty;
+            string webOverride = Environment.GetEnvironmentVariable("HOLOMED_WEB_URL");
+            if (string.IsNullOrWhiteSpace(webOverride))
+            {
+                webOverride = ReadDotEnvValue("HOLOMED_WEB_URL");
+            }
+            if (!string.IsNullOrWhiteSpace(webOverride))
+            {
+                string sep = webOverride.Contains("?") ? "&" : "?";
+                return $"{webOverride.Trim().TrimEnd('/')}{sep}room={roomCode}";
+            }
+
+            if (Uri.TryCreate(string.IsNullOrWhiteSpace(relayWsUrl) ? DefaultLocalRelayUrl : relayWsUrl, UriKind.Absolute, out Uri uri))
+            {
+                string httpScheme = string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
+                string host = uri.Host;
+                if (string.Equals(host, "127.0.0.1", StringComparison.Ordinal) ||
+                    string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+                {
+                    string lanIp = ResolvePrimaryLanIPv4();
+                    if (!string.IsNullOrEmpty(lanIp)) host = lanIp;
+                }
+                string portPart = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
+                return $"{httpScheme}://{host}{portPart}/?room={roomCode}";
+            }
+
+            return $"?room={roomCode}";
+        }
+
+        /// <summary>
         /// Legacy compatibility wrapper preserving existing API callers.
         /// </summary>
         public void StartNetworkServices()
@@ -614,8 +944,13 @@ namespace HoloMedAI.Networking
             DrainLogQueue();
             DrainDiscoveredHosts();
             DrainIncomingPackets();
+            DrainIncomingWsMessages();
 
-            if (currentRole == SyncRole.DoctorHost && hostActive)
+            if (wsActive)
+            {
+                UpdateClassroom();
+            }
+            else if (currentRole == SyncRole.DoctorHost && hostActive)
             {
                 UpdateDoctorHost();
             }
@@ -785,8 +1120,19 @@ namespace HoloMedAI.Networking
 
         private void HandleLocalWorldSliceExecuted(Vector3 worldPoint, Vector3 worldNormal)
         {
-            if (currentRole != SyncRole.DoctorHost || !hostActive) return;
             if (!IsFinite(worldPoint) || !IsFinite(worldNormal) || worldNormal.sqrMagnitude < 1e-8f) return;
+
+            if (wsActive && wsConnected && wsIsPresenter)
+            {
+                EnqueueCloudMessage(new CloudSliceOutbound
+                {
+                    type = "SLICE_PLANE",
+                    point = ToCanonicalPointArray(worldPoint),
+                    normal = ToCanonicalNormalArray(worldNormal)
+                });
+            }
+
+            if (currentRole != SyncRole.DoctorHost || !hostActive) return;
 
             Vector3 unitNormal = worldNormal.normalized;
             Vector3 localPt = targetOrgan != null ? targetOrgan.InverseTransformPoint(worldPoint) : worldPoint;
@@ -810,6 +1156,11 @@ namespace HoloMedAI.Networking
 
         private void HandleLocalHeartReset()
         {
+            if (wsActive && wsConnected && wsIsPresenter)
+            {
+                EnqueueCloudMessage(new CloudTypeOnlyOutbound { type = "RESET_HEART" });
+            }
+
             if (currentRole != SyncRole.DoctorHost || !hostActive) return;
 
             sliceHistory.Clear();
@@ -834,6 +1185,12 @@ namespace HoloMedAI.Networking
 
         private void HandleLocalVitalsChanged()
         {
+            if (wsActive && wsConnected && wsIsPresenter)
+            {
+                EnqueueCloudMessage(BuildCloudVitalsOutbound());
+                CaptureBaselineVitalsSnapshot();
+            }
+
             if (currentRole != SyncRole.DoctorHost || !hostActive) return;
             BroadcastCurrentVitalsTcp();
         }
@@ -880,7 +1237,18 @@ namespace HoloMedAI.Networking
 
             if (changed)
             {
-                BroadcastCurrentVitalsTcp();
+                if (wsActive && wsConnected && wsIsPresenter)
+                {
+                    EnqueueCloudMessage(BuildCloudVitalsOutbound());
+                }
+                if (currentRole == SyncRole.DoctorHost && hostActive)
+                {
+                    BroadcastCurrentVitalsTcp();
+                }
+                else
+                {
+                    CaptureBaselineVitalsSnapshot();
+                }
             }
         }
 
@@ -2391,6 +2759,8 @@ namespace HoloMedAI.Networking
             JoinAndClearThread(ref studentUdpReadThread);
             JoinAndClearThread(ref discoveryListenThread);
 
+            StopCloudClassroomInternal();
+
             connectedStudentsCount = 0;
             isConnected = false;
             if (resetRoleToOffline)
@@ -2399,8 +2769,535 @@ namespace HoloMedAI.Networking
                 currentRole = SyncRole.Offline;
                 connectedHostIp = string.Empty;
                 pinnedHostIp = string.Empty;
+                activeRoomCode = string.Empty;
+                activeRelayUrl = string.Empty;
             }
         }
+
+        #region Cloud WebSocket Classroom Transport & Canonical Transforms
+
+        private async Task RunCloudClassroomSessionAsync(Uri wsUri, string roomCode, bool isTeacher, CancellationToken ct)
+        {
+            ClientWebSocket ws = new ClientWebSocket();
+            webSocket = ws;
+
+            try
+            {
+                await ws.ConnectAsync(wsUri, ct);
+                wsConnected = true;
+
+                EnqueueCloudMessage(new CloudJoinOutbound
+                {
+                    type = "JOIN_ROOM",
+                    room = roomCode,
+                    role = isTeacher ? "teacher" : "student",
+                    name = string.IsNullOrWhiteSpace(localClientName) ? "Unity Studio" : localClientName,
+                    clientType = "unity"
+                });
+
+                Task sendTask = WsSendLoopAsync(ws, ct);
+                Task recvTask = WsReceiveLoopAsync(ws, ct);
+                await Task.WhenAll(sendTask, recvTask);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                logQueue.Enqueue($"[HoloMed Classroom] WebSocket disconnected: {ex.Message}");
+            }
+            finally
+            {
+                wsConnected = false;
+                try { ws.Dispose(); } catch { }
+                if (ReferenceEquals(webSocket, ws)) webSocket = null;
+            }
+        }
+
+        private async Task WsSendLoopAsync(ClientWebSocket ws, CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open && wsActive)
+            {
+                try
+                {
+                    await wsSendSignal.WaitAsync(ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                while (wsOutboundQueue.TryDequeue(out string json))
+                {
+                    if (ct.IsCancellationRequested || ws.State != WebSocketState.Open) break;
+                    byte[] payload = Encoding.UTF8.GetBytes(json);
+                    if (payload.Length > MaxCloudPacketBytes) continue;
+
+                    await ws.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Text, endOfMessage: true, ct);
+                    Interlocked.Increment(ref totalPacketsSent);
+                }
+            }
+        }
+
+        private async Task WsReceiveLoopAsync(ClientWebSocket ws, CancellationToken ct)
+        {
+            byte[] chunkBuf = new byte[4096];
+            using (MemoryStream ms = new MemoryStream(4096))
+            {
+                while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open && wsActive)
+                {
+                    ms.SetLength(0);
+                    WebSocketReceiveResult res;
+                    do
+                    {
+                        res = await ws.ReceiveAsync(new ArraySegment<byte>(chunkBuf), ct);
+                        if (res.MessageType == WebSocketMessageType.Close)
+                        {
+                            return;
+                        }
+                        if (ms.Length + res.Count > MaxCloudPacketBytes)
+                        {
+                            try
+                            {
+                                await ws.CloseOutputAsync(WebSocketCloseStatus.MessageTooBig, "Exceeds 16KB cap", CancellationToken.None);
+                            }
+                            catch { }
+                            EnqueueThrottledSecurityLog($"[HoloMed Classroom] Security Block: Dropped frame exceeding {MaxCloudPacketBytes} bytes.");
+                            return;
+                        }
+                        ms.Write(chunkBuf, 0, res.Count);
+                    }
+                    while (!res.EndOfMessage);
+
+                    if (res.MessageType != WebSocketMessageType.Text || ms.Length == 0) continue;
+
+                    string json = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                    if (wsIncomingQueue.Count < 512)
+                    {
+                        wsIncomingQueue.Enqueue(json);
+                    }
+                }
+            }
+        }
+
+        private void EnqueueCloudMessage(object dto)
+        {
+            if (!wsActive || dto == null) return;
+            string json = JsonUtility.ToJson(dto);
+            if (Encoding.UTF8.GetByteCount(json) > MaxCloudPacketBytes) return;
+
+            if (wsOutboundQueue.Count >= 256)
+            {
+                wsOutboundQueue.TryDequeue(out _);
+            }
+            wsOutboundQueue.Enqueue(json);
+            try { wsSendSignal.Release(); } catch { }
+        }
+
+        private void StopCloudClassroomInternal()
+        {
+            wsActive = false;
+            wsConnected = false;
+            wsIsPresenter = false;
+            hasCloudRemoteTransform = false;
+            classroomParticipantCount = 0;
+
+            CancellationTokenSource cts = wsCts;
+            wsCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+
+            ClientWebSocket ws = webSocket;
+            webSocket = null;
+            if (ws != null)
+            {
+                try { ws.Abort(); } catch { }
+                try { ws.Dispose(); } catch { }
+            }
+        }
+
+        private void UpdateClassroom()
+        {
+            isConnected = wsConnected;
+
+            if (wsConnected && wsIsPresenter)
+            {
+                PollVitalsAndPathologyChanges();
+
+                bool laserTransition = SampleDoctorLaserPointer(out bool laserActive, out bool laserSwiping, out Vector3 laserLocalInOrgan);
+                if (Time.unscaledTime >= nextCloudTransformSendTime)
+                {
+                    nextCloudTransformSendTime = Time.unscaledTime + (1f / Mathf.Clamp(sendRateHz, 10f, 30f));
+                    Transform tr = targetOrgan != null ? targetOrgan : transform;
+                    Quaternion q = Quaternion.Normalize(tr.localRotation);
+                    float avgScale = Mathf.Clamp((tr.localScale.x + tr.localScale.y + tr.localScale.z) / 3f, 0.25f, 4.0f);
+
+                    EnqueueCloudMessage(new CloudTransformOutbound
+                    {
+                        type = "HEART_TRANSFORM",
+                        rotation = new[] { q.x, -q.y, -q.z, q.w },
+                        zoom = avgScale,
+                        position = new[] { -(tr.localPosition.x - baseHeartRestLocalPos.x), tr.localPosition.y - baseHeartRestLocalPos.y, tr.localPosition.z - baseHeartRestLocalPos.z }
+                    });
+
+                    if (laserActive)
+                    {
+                        Vector3 worldLaser = tr.TransformPoint(laserLocalInOrgan);
+                        EnqueueCloudMessage(new CloudLaserOutbound
+                        {
+                            type = "LASER_POINT",
+                            active = true,
+                            swiping = laserSwiping,
+                            point = ToCanonicalPointArray(worldLaser)
+                        });
+                    }
+                }
+                else if (laserTransition)
+                {
+                    Transform tr = targetOrgan != null ? targetOrgan : transform;
+                    Vector3 worldLaser = laserActive ? tr.TransformPoint(laserLocalInOrgan) : Vector3.zero;
+                    EnqueueCloudMessage(new CloudLaserOutbound
+                    {
+                        type = "LASER_POINT",
+                        active = laserActive,
+                        swiping = laserSwiping,
+                        point = laserActive ? ToCanonicalPointArray(worldLaser) : new[] { 0f, 0f, 0f }
+                    });
+                }
+            }
+            else if (wsConnected && !wsIsPresenter)
+            {
+                float dt = Time.deltaTime;
+                float safeDt = (IsFinite(dt) && dt > 0f) ? Mathf.Min(dt, 0.1f) : 0f;
+                float alpha = safeDt > 0f ? (1f - Mathf.Exp(-Mathf.Max(1f, studentLerpLambda) * safeDt)) : 0f;
+
+                if (hasCloudRemoteTransform && targetOrgan != null && safeDt > 0f)
+                {
+                    targetOrgan.localRotation = Quaternion.Normalize(Quaternion.Slerp(targetOrgan.localRotation, cloudTargetHeartRot, alpha));
+                    targetOrgan.localScale = Vector3.Lerp(targetOrgan.localScale, Vector3.one * cloudTargetHeartZoom, alpha);
+                    targetOrgan.localPosition = Vector3.Lerp(targetOrgan.localPosition, baseHeartRestLocalPos + cloudTargetHeartPos, alpha);
+                    modelRotator?.SyncTargetToTransform();
+                }
+
+                UpdateRemoteLaserDotVisual(safeDt);
+            }
+        }
+
+        private void DrainIncomingWsMessages()
+        {
+            int maxPerFrame = 64;
+            while (maxPerFrame-- > 0 && wsIncomingQueue.TryDequeue(out string json))
+            {
+                if (string.IsNullOrEmpty(json) || Encoding.UTF8.GetByteCount(json) > MaxCloudPacketBytes) continue;
+
+                CloudInboundMsg msg;
+                try
+                {
+                    msg = JsonUtility.FromJson<CloudInboundMsg>(json);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (msg == null || string.IsNullOrEmpty(msg.type)) continue;
+                totalPacketsReceived++;
+                HandleCloudInboundMessage(msg);
+            }
+        }
+
+        private void HandleCloudInboundMessage(CloudInboundMsg msg)
+        {
+            string msgType = msg.type.ToUpperInvariant();
+            switch (msgType)
+            {
+                case "ERROR":
+                    Debug.LogWarning($"[HoloMed Classroom] Relay error ({msg.code}): {msg.message}");
+                    break;
+
+                case "ROOM_STATE":
+                    activeRoomCode = string.IsNullOrEmpty(msg.room) ? activeRoomCode : msg.room;
+                    wsClientId = msg.clientId ?? string.Empty;
+                    wsRoleLabel = msg.role ?? wsRoleLabel;
+                    wsParticipantLabel = msg.label ?? wsRoleLabel;
+                    wsPresenterId = msg.presenterId ?? string.Empty;
+                    wsIsPresenter = !string.IsNullOrEmpty(wsClientId) &&
+                                    (string.Equals(wsPresenterId, wsClientId, StringComparison.Ordinal) ||
+                                     string.Equals(wsRoleLabel, "Teacher", StringComparison.OrdinalIgnoreCase));
+                    classroomParticipantCount = msg.participants != null ? msg.participants.Length : 1;
+
+                    if (msg.state != null)
+                    {
+                        ApplyCloudSnapshot(msg.state);
+                    }
+                    Debug.Log($"<color=#00FFB4>[HoloMed Classroom]</color> Joined Room <b>{activeRoomCode}</b> as {wsParticipantLabel} (Presenter={wsIsPresenter})");
+                    break;
+
+                case "PARTICIPANTS_UPDATED":
+                case "SCALPEL_PASSED":
+                    wsPresenterId = msg.presenterId ?? wsPresenterId;
+                    wsIsPresenter = !string.IsNullOrEmpty(wsClientId) &&
+                                    (string.Equals(wsPresenterId, wsClientId, StringComparison.Ordinal) ||
+                                     string.Equals(wsRoleLabel, "Teacher", StringComparison.OrdinalIgnoreCase));
+                    if (msg.participants != null) classroomParticipantCount = msg.participants.Length;
+                    break;
+
+                case "SLICE_PLANE":
+                    if (IsFiniteArray3(msg.point) && IsFiniteArray3(msg.normal))
+                    {
+                        Vector3 wp = FromCanonicalPointArray(msg.point);
+                        Vector3 wn = FromCanonicalNormalArray(msg.normal);
+                        if (wn.sqrMagnitude > 1e-8f)
+                        {
+                            meshKnifeSlicer?.ApplyRemoteSliceWorldPlane(wp, wn, immediateSeparation: false);
+                        }
+                    }
+                    break;
+
+                case "RESET_HEART":
+                    meshKnifeSlicer?.ApplyRemoteResetHeart(immediate: false);
+                    HideRemoteLaserDot();
+                    break;
+
+                case "HEART_TRANSFORM":
+                    if (IsFiniteQuatArray(msg.rotation))
+                    {
+                        cloudTargetHeartRot = FromCanonicalQuaternionArray(msg.rotation);
+                        hasCloudRemoteTransform = true;
+                    }
+                    if (IsFinite(msg.zoom) && msg.zoom > 0f)
+                    {
+                        cloudTargetHeartZoom = Mathf.Clamp(msg.zoom, 0.25f, 4.0f);
+                        hasCloudRemoteTransform = true;
+                    }
+                    if (IsFiniteArray3(msg.position))
+                    {
+                        cloudTargetHeartPos = new Vector3(-msg.position[0], msg.position[1], msg.position[2]);
+                        hasCloudRemoteTransform = true;
+                    }
+                    break;
+
+                case "LASER_POINT":
+                    if (!msg.active || !IsFiniteArray3(msg.point))
+                    {
+                        remoteLaserVisible = false;
+                    }
+                    else
+                    {
+                        Transform root = targetOrgan != null ? targetOrgan : transform;
+                        Vector3 wp = FromCanonicalPointArray(msg.point);
+                        remoteLaserTargetLocal = root.InverseTransformPoint(wp);
+                        remoteLaserSwiping = msg.swiping;
+                        remoteLaserVisible = true;
+                        lastRemoteLaserPacketTime = Time.unscaledTime;
+                        EnsureRemoteLaserDot();
+                        if (remoteLaserDotObj != null && !remoteLaserDotObj.activeSelf)
+                        {
+                            remoteLaserDotObj.transform.localPosition = remoteLaserTargetLocal;
+                            remoteLaserDotObj.SetActive(true);
+                        }
+                    }
+                    break;
+
+                case "VITALS_SYNC":
+                    ApplyIncomingVitals(new WirePacket
+                    {
+                        bpm = msg.bpm,
+                        k = msg.k,
+                        ph = msg.ph,
+                        po2 = msg.po2,
+                        hb = msg.hb
+                    });
+                    break;
+            }
+        }
+
+        private void ApplyCloudSnapshot(CloudRoomSnapshot snap)
+        {
+            meshKnifeSlicer?.ApplyRemoteResetHeart(immediate: true);
+
+            if (IsFiniteQuatArray(snap.heartRotation))
+            {
+                cloudTargetHeartRot = FromCanonicalQuaternionArray(snap.heartRotation);
+                if (targetOrgan != null) targetOrgan.localRotation = cloudTargetHeartRot;
+                hasCloudRemoteTransform = true;
+            }
+            if (IsFinite(snap.heartZoom) && snap.heartZoom > 0f)
+            {
+                cloudTargetHeartZoom = Mathf.Clamp(snap.heartZoom, 0.25f, 4.0f);
+                if (targetOrgan != null) targetOrgan.localScale = Vector3.one * cloudTargetHeartZoom;
+                hasCloudRemoteTransform = true;
+            }
+            if (IsFiniteArray3(snap.heartPosition))
+            {
+                cloudTargetHeartPos = new Vector3(-snap.heartPosition[0], snap.heartPosition[1], snap.heartPosition[2]);
+                if (targetOrgan != null) targetOrgan.localPosition = baseHeartRestLocalPos + cloudTargetHeartPos;
+            }
+            modelRotator?.SyncTargetToTransform();
+
+            if (snap.sliceHistory != null && meshKnifeSlicer != null)
+            {
+                for (int i = 0; i < snap.sliceHistory.Length; i++)
+                {
+                    CloudSliceRecord rec = snap.sliceHistory[i];
+                    if (rec == null || !IsFiniteArray3(rec.point) || !IsFiniteArray3(rec.normal)) continue;
+                    Vector3 wp = FromCanonicalPointArray(rec.point);
+                    Vector3 wn = FromCanonicalNormalArray(rec.normal);
+                    if (wn.sqrMagnitude > 1e-8f)
+                    {
+                        meshKnifeSlicer.ApplyRemoteSliceWorldPlane(wp, wn, immediateSeparation: true);
+                    }
+                }
+            }
+
+            if (IsFinite(snap.bpm) && snap.bpm > 0f)
+            {
+                ApplyIncomingVitals(new WirePacket
+                {
+                    bpm = snap.bpm,
+                    k = snap.potassium,
+                    ph = snap.ph,
+                    po2 = snap.po2,
+                    hb = snap.hb
+                });
+            }
+        }
+
+        private CloudVitalsOutbound BuildCloudVitalsOutbound()
+        {
+            return new CloudVitalsOutbound
+            {
+                type = "VITALS_SYNC",
+                bpm = bioPhysicsKernel != null ? bioPhysicsKernel.TargetHeartRateBPM : 72f,
+                k = bioPhysicsKernel != null ? bioPhysicsKernel.PotassiumOutMm : 4.0f,
+                ph = bioPhysicsKernel != null ? bioPhysicsKernel.ArterialPH : 7.40f,
+                po2 = bioPhysicsKernel != null ? bioPhysicsKernel.ArterialPO2MmHg : 95.0f,
+                hb = bioPhysicsKernel != null ? bioPhysicsKernel.HemoglobinGPerDl : 14.5f
+            };
+        }
+
+        private Vector3 ComputeHeartRestCenterLocal()
+        {
+            Transform root = targetOrgan != null ? targetOrgan : transform;
+            Transform child = root.Find("Human Heart");
+            if (child != null && child.TryGetComponent<MeshFilter>(out MeshFilter mf) && mf != null && mf.sharedMesh != null)
+            {
+                Vector3 meshCenter = mf.sharedMesh.bounds.center;
+                Vector3 worldCenter = child.TransformPoint(meshCenter);
+                return root.InverseTransformPoint(worldCenter);
+            }
+            return new Vector3(0f, 0.49f, 0f);
+        }
+
+        private float[] ToCanonicalPointArray(Vector3 worldPoint)
+        {
+            Transform root = targetOrgan != null ? targetOrgan : transform;
+            Vector3 localInHeart = root.InverseTransformPoint(worldPoint) - heartRestCenterLocal;
+            return new[] { -localInHeart.x, localInHeart.y, localInHeart.z };
+        }
+
+        private float[] ToCanonicalNormalArray(Vector3 worldNormal)
+        {
+            Transform root = targetOrgan != null ? targetOrgan : transform;
+            Vector3 localNormal = root.localToWorldMatrix.transpose.MultiplyVector(worldNormal.normalized).normalized;
+            if (localNormal.sqrMagnitude < 1e-8f) localNormal = root.InverseTransformDirection(worldNormal).normalized;
+            Vector3 rh = new Vector3(-localNormal.x, localNormal.y, localNormal.z).normalized;
+            return new[] { rh.x, rh.y, rh.z };
+        }
+
+        private Vector3 FromCanonicalPointArray(float[] arr)
+        {
+            Transform root = targetOrgan != null ? targetOrgan : transform;
+            Vector3 localPt = new Vector3(-arr[0], arr[1], arr[2]) + heartRestCenterLocal;
+            return root.TransformPoint(localPt);
+        }
+
+        private Vector3 FromCanonicalNormalArray(float[] arr)
+        {
+            Transform root = targetOrgan != null ? targetOrgan : transform;
+            Vector3 localNorm = new Vector3(-arr[0], arr[1], arr[2]).normalized;
+            if (localNorm.sqrMagnitude < 1e-8f) return Vector3.up;
+            Vector3 worldNorm = root.worldToLocalMatrix.transpose.MultiplyVector(localNorm).normalized;
+            return worldNorm.sqrMagnitude > 1e-8f ? worldNorm : root.TransformDirection(localNorm).normalized;
+        }
+
+        private static Quaternion FromCanonicalQuaternionArray(float[] arr)
+        {
+            Quaternion q = new Quaternion(arr[0], -arr[1], -arr[2], arr[3]);
+            return IsFinite(q) ? Quaternion.Normalize(q) : Quaternion.identity;
+        }
+
+        private static bool IsFiniteArray3(float[] arr)
+        {
+            return arr != null && arr.Length == 3 && IsFinite(arr[0]) && IsFinite(arr[1]) && IsFinite(arr[2]);
+        }
+
+        private static bool IsFiniteQuatArray(float[] arr)
+        {
+            if (arr == null || arr.Length != 4) return false;
+            if (!IsFinite(arr[0]) || !IsFinite(arr[1]) || !IsFinite(arr[2]) || !IsFinite(arr[3])) return false;
+            float sq = arr[0] * arr[0] + arr[1] * arr[1] + arr[2] * arr[2] + arr[3] * arr[3];
+            return IsFinite(sq) && sq > 1e-8f;
+        }
+
+        private static string ReadDotEnvValue(string key)
+        {
+            try
+            {
+                string dir = Directory.GetCurrentDirectory();
+                for (int depth = 0; depth < 4 && !string.IsNullOrEmpty(dir); depth++)
+                {
+                    string envPath = Path.Combine(dir, ".env");
+                    if (File.Exists(envPath))
+                    {
+                        string[] lines = File.ReadAllLines(envPath);
+                        for (int i = 0; i < lines.Length; i++)
+                        {
+                            string line = lines[i].Trim();
+                            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                            int eq = line.IndexOf('=');
+                            if (eq <= 0) continue;
+                            string k = line.Substring(0, eq).Trim();
+                            if (string.Equals(k, key, StringComparison.Ordinal))
+                            {
+                                return line.Substring(eq + 1).Trim().Trim('"', '\'');
+                            }
+                        }
+                    }
+                    DirectoryInfo parent = Directory.GetParent(dir);
+                    dir = parent != null ? parent.FullName : null;
+                }
+            }
+            catch { }
+            return string.Empty;
+        }
+
+        private static string ResolvePrimaryLanIPv4()
+        {
+            try
+            {
+                foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                    if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    foreach (UnicastIPAddressInformation ua in nic.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        if (IsPrivateOrLoopbackAddress(ua.Address) && !IPAddress.IsLoopback(ua.Address))
+                        {
+                            return ua.Address.ToString();
+                        }
+                    }
+                }
+            }
+            catch { }
+            return string.Empty;
+        }
+
+        #endregion
 
         private static void JoinAndClearThread(ref Thread thread)
         {
