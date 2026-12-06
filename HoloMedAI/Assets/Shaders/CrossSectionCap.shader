@@ -109,12 +109,13 @@ Shader "Custom/CrossSectionCap"
                 float fiber = 0.5 + 0.5 * sin(p.x * 1.4 + sin(p.y * 0.9 + p.z * 1.1));
                 half3 baseTissue = lerp(_DeepMuscleColor.rgb, _InteriorColor.rgb, saturate(0.25 + 0.55 * (1.0 - radial01) + 0.20 * fiber));
 
-                // URP directional shading + subtle grazing holographic rim
+                // URP directional shading + warm myocardial subsurface fill (prevents black cavities) + grazing rim
                 Light mainLight = GetMainLight();
                 half NdotL = saturate(dot(capNormal, mainLight.direction) * 0.45 + 0.55);
                 half fresnel = pow(1.0 - saturate(dot(capNormal, viewDir)), 2.8);
 
-                half3 litCap = baseTissue * (mainLight.color * NdotL + half3(0.08, 0.10, 0.14));
+                half3 subsurfaceAmbient = half3(0.28, 0.045, 0.055);
+                half3 litCap = baseTissue * (mainLight.color * NdotL + subsurfaceAmbient) + baseTissue * 0.22;
                 half rimGlow = saturate(pow(radial01, 4.0) * 0.45 + fresnel * 0.35);
                 half3 finalColor = lerp(litCap, _CutEdgeColor.rgb, rimGlow * 0.42);
 

@@ -119,10 +119,20 @@ namespace HoloMedAI.EditorTools
 
                 if (interiorMat.HasProperty("_BaseColor"))
                 {
-                    interiorMat.SetColor("_BaseColor", new Color(0.42f, 0.055f, 0.07f, 1.0f));
+                    interiorMat.SetColor("_BaseColor", new Color(0.56f, 0.08f, 0.10f, 1.0f));
+                }
+                if (interiorMat.HasProperty("_Color"))
+                {
+                    interiorMat.SetColor("_Color", new Color(0.56f, 0.08f, 0.10f, 1.0f));
                 }
                 if (interiorMat.HasProperty("_Smoothness")) interiorMat.SetFloat("_Smoothness", 0.35f);
                 if (interiorMat.HasProperty("_Metallic")) interiorMat.SetFloat("_Metallic", 0.0f);
+                if (interiorMat.HasProperty("_Cull")) interiorMat.SetFloat("_Cull", 0.0f);
+                if (interiorMat.HasProperty("_EmissionColor"))
+                {
+                    interiorMat.EnableKeyword("_EMISSION");
+                    interiorMat.SetColor("_EmissionColor", new Color(0.18f, 0.025f, 0.032f, 1.0f));
+                }
                 EditorUtility.SetDirty(interiorMat);
             }
 

@@ -83,6 +83,9 @@ namespace HoloMedAI.Anatomy
         public GameObject SelectedPieceObject => selectedPiece != null ? selectedPiece.gameObject : null;
         public bool HasSelection => selectedPiece != null && selectedPiece.gameObject != null;
         public bool IsIsolateMode => isIsolateMode;
+        public bool IsApplyingRemoteSync { get; set; }
+
+        public event Action<int, bool> OnSelectionOrIsolationChanged;
 
         public MeshKnifeSlicer KnifeSlicer
         {
@@ -200,6 +203,10 @@ namespace HoloMedAI.Anatomy
                     {
                         isIsolateMode = false;
                     }
+                    if (!IsApplyingRemoteSync)
+                    {
+                        OnSelectionOrIsolationChanged?.Invoke(-1, false);
+                    }
                 }
             }
 
@@ -211,6 +218,7 @@ namespace HoloMedAI.Anatomy
         /// </summary>
         public void ResetSelectionAndIsolation()
         {
+            bool changed = selectedPiece != null || isIsolateMode;
             handGrabActive = false;
             hasHandGrabTarget = false;
             rightMouseDragging = false;
@@ -221,6 +229,71 @@ namespace HoloMedAI.Anatomy
             ClearPieceHighlight(selectedPiece);
             selectedPiece = null;
             ApplyPieceVisibilityAndHighlight();
+            if (changed && !IsApplyingRemoteSync)
+            {
+                OnSelectionOrIsolationChanged?.Invoke(-1, false);
+            }
+        }
+
+        /// <summary>
+        /// Returns the active piece index [0..N-1], or -1 when Whole Heart is active.
+        /// </summary>
+        public int GetSelectedPieceIndex()
+        {
+            if (selectedPiece == null || meshKnifeSlicer == null || !meshKnifeSlicer.IsSplit) return -1;
+            List<GameObject> pieces = meshKnifeSlicer.GetActivePieceGameObjects();
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                if (pieces[i] != null && pieces[i].transform == selectedPiece)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// Applies authoritative remote selection and isolation state without echoing network events.
+        /// </summary>
+        public void ApplyRemoteSelectionAndIsolation(int pieceIndex, bool isolateMode)
+        {
+            bool prev = IsApplyingRemoteSync;
+            IsApplyingRemoteSync = true;
+            try
+            {
+                Transform target = null;
+                if (pieceIndex >= 0 && meshKnifeSlicer != null && meshKnifeSlicer.IsSplit)
+                {
+                    List<GameObject> pieces = meshKnifeSlicer.GetActivePieceGameObjects();
+                    if (pieceIndex < pieces.Count && pieces[pieceIndex] != null)
+                    {
+                        target = pieces[pieceIndex].transform;
+                    }
+                }
+
+                ClearInterpolationTargets();
+                ClearPieceHighlight(selectedPiece);
+                selectedPiece = target;
+                isIsolateMode = (selectedPiece != null) && isolateMode;
+                ApplyPieceVisibilityAndHighlight();
+            }
+            finally
+            {
+                IsApplyingRemoteSync = prev;
+            }
+        }
+
+        /// <summary>
+        /// Cancels pending local drag and SLERP rotation smoothing targets.
+        /// </summary>
+        public void ClearInterpolationTargets()
+        {
+            handGrabActive = false;
+            hasHandGrabTarget = false;
+            rightMouseDragging = false;
+            hasMouseDragTarget = false;
+            hasRotTarget = false;
+            rotTargetTransform = null;
         }
 
         /// <summary>
@@ -250,6 +323,10 @@ namespace HoloMedAI.Anatomy
             }
 
             ApplyPieceVisibilityAndHighlight();
+            if (!IsApplyingRemoteSync)
+            {
+                OnSelectionOrIsolationChanged?.Invoke(GetSelectedPieceIndex(), isIsolateMode);
+            }
 
             if (logSelection)
             {
@@ -323,12 +400,20 @@ namespace HoloMedAI.Anatomy
 
                 isIsolateMode = true;
                 ApplyPieceVisibilityAndHighlight();
+                if (!IsApplyingRemoteSync)
+                {
+                    OnSelectionOrIsolationChanged?.Invoke(GetSelectedPieceIndex(), true);
+                }
                 Debug.Log($"<color=#22D3EE>[SlicedPieceController]</color> Isolate Mode ON -> {selectedPiece.name}");
             }
             else
             {
                 isIsolateMode = false;
                 ApplyPieceVisibilityAndHighlight();
+                if (!IsApplyingRemoteSync)
+                {
+                    OnSelectionOrIsolationChanged?.Invoke(GetSelectedPieceIndex(), false);
+                }
                 Debug.Log("<color=#22D3EE>[SlicedPieceController]</color> Isolate Mode OFF (showing all pieces).");
             }
         }

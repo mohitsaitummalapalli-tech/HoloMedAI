@@ -122,10 +122,22 @@ namespace HoloMedAI.Anatomy
         private bool hasLastTrailNorm;
         private Vector2 lastTrailNormPos;
         private Coroutine resetCoroutine;
+        private Material runtimeInteriorMaterial;
+        private float lastViewportCutTime = -10f;
+        private Vector4 lastViewportCutEndpoints;
 
         public bool IsSplit => activePieces.Count > 0;
         public int ActivePieceCount => activePieces.Count;
         public bool IsMouseDragging => mouseDragActive;
+        public bool IsApplyingRemoteSync { get; set; }
+        public bool IsKnifeCursorVisible => cursorVisible;
+        public bool IsKnifeCursorSwiping => cursorSwiping;
+        public Vector3 KnifeCursorWorldPosition => hasCursorTargetPos
+            ? cursorTargetWorldPos
+            : (fingertipCursorObj != null ? fingertipCursorObj.transform.position : TargetModel.position);
+
+        public event Action<Vector3, Vector3> OnWorldSliceExecuted;
+        public event Action OnHeartReset;
 
         public Material CutInteriorMaterial
         {
@@ -173,6 +185,11 @@ namespace HoloMedAI.Anatomy
             {
                 Destroy(fingertipCursorObj);
                 fingertipCursorObj = null;
+            }
+            if (runtimeInteriorMaterial != null)
+            {
+                Destroy(runtimeInteriorMaterial);
+                runtimeInteriorMaterial = null;
             }
         }
 
@@ -300,6 +317,18 @@ namespace HoloMedAI.Anatomy
             {
                 ClearTrailAndCursorImmediate();
                 return false;
+            }
+
+            if (!IsApplyingRemoteSync)
+            {
+                Vector4 currentEndpoints = new Vector4(startX, startY, endX, endY);
+                if ((Time.unscaledTime - lastViewportCutTime) < 0.20f &&
+                    Vector4.Distance(currentEndpoints, lastViewportCutEndpoints) < 0.02f)
+                {
+                    return false;
+                }
+                lastViewportCutTime = Time.unscaledTime;
+                lastViewportCutEndpoints = currentEndpoints;
             }
 
             Vector3 worldStart = ViewportTopDownToHeartDepthWorldPoint(startX, startY);
@@ -462,6 +491,10 @@ namespace HoloMedAI.Anatomy
                 separationAnimElapsed = 0f;
                 isAnimatingSeparation = true;
                 NotifyPieceController();
+                if (!IsApplyingRemoteSync)
+                {
+                    OnWorldSliceExecuted?.Invoke(worldPlanePoint, unitWorldNormal);
+                }
                 Debug.Log($"<color=#22D3EE>[MeshKnifeSlicer]</color> Physical cut completed -> {activePieces.Count} solid piece(s). Press R to reset.");
             }
             else if (activePieces.Count > 0 && originalEntries[0].renderer != null && originalEntries[0].renderer.enabled)
@@ -476,6 +509,117 @@ namespace HoloMedAI.Anatomy
         }
 
         /// <summary>
+        /// Applies an authoritative remote slice plane received over LAN sync without echoing local slice events.
+        /// </summary>
+        public bool ApplyRemoteSliceWorldPlane(Vector3 worldPlanePoint, Vector3 worldPlaneNormal, bool immediateSeparation = false)
+        {
+            bool prev = IsApplyingRemoteSync;
+            IsApplyingRemoteSync = true;
+            try
+            {
+                bool split = SliceByWorldPlane(worldPlanePoint, worldPlaneNormal);
+                if (split && immediateSeparation)
+                {
+                    FinishSeparationImmediate();
+                }
+                return split;
+            }
+            finally
+            {
+                IsApplyingRemoteSync = prev;
+            }
+        }
+
+        /// <summary>
+        /// Immediately completes any pending SmoothStep half-separation animation.
+        /// </summary>
+        public void FinishSeparationImmediate()
+        {
+            if (!isAnimatingSeparation && separationAnimElapsed >= 1f) return;
+
+            isAnimatingSeparation = false;
+            separationAnimElapsed = 1f;
+            for (int i = 0; i < activePieces.Count; i++)
+            {
+                ActivePiece p = activePieces[i];
+                if (p == null || p.gameObject == null) continue;
+                p.gameObject.transform.localPosition = p.animTargetLocalPos;
+            }
+        }
+
+        /// <summary>
+        /// Applies an authoritative remote heart reset without echoing OnHeartReset.
+        /// </summary>
+        public void ApplyRemoteResetHeart(bool immediate = false)
+        {
+            bool prev = IsApplyingRemoteSync;
+            IsApplyingRemoteSync = true;
+            try
+            {
+                if (immediate)
+                {
+                    if (resetCoroutine != null)
+                    {
+                        StopCoroutine(resetCoroutine);
+                        resetCoroutine = null;
+                    }
+                    isAnimatingSeparation = false;
+                    ClearTrailAndCursorImmediate();
+                    pieceController?.ResetSelectionAndIsolation();
+                    CleanupRuntimeObjects(immediate: false);
+                    SetOriginalRenderersVisible(true);
+                    NotifyPieceController();
+                }
+                else
+                {
+                    ResetHeart();
+                }
+            }
+            finally
+            {
+                IsApplyingRemoteSync = prev;
+            }
+        }
+
+        /// <summary>
+        /// Applies smoothly interpolated or snapped remote local transforms to currently active sliced pieces.
+        /// </summary>
+        public void ApplyRemotePieceTransform(int pieceIndex, Vector3 localPosition, Quaternion localRotation, Vector3 localScale, float lerpAlpha)
+        {
+            if (pieceIndex < 0 || pieceIndex >= activePieces.Count) return;
+            ActivePiece piece = activePieces[pieceIndex];
+            if (piece == null || piece.gameObject == null) return;
+            if (!IsFinite(localPosition) || !IsFinite(localRotation) || !IsFinite(localScale)) return;
+
+            Transform tr = piece.gameObject.transform;
+            Quaternion safeRot = NormalizeSafe(localRotation);
+            Vector3 safeScale = new Vector3(
+                Mathf.Clamp(localScale.x, 0.05f, 20f),
+                Mathf.Clamp(localScale.y, 0.05f, 20f),
+                Mathf.Clamp(localScale.z, 0.05f, 20f));
+
+            if (isAnimatingSeparation)
+            {
+                isAnimatingSeparation = false;
+                separationAnimElapsed = 1f;
+            }
+
+            if (lerpAlpha >= 0.999f)
+            {
+                tr.localPosition = localPosition;
+                tr.localRotation = safeRot;
+                tr.localScale = safeScale;
+            }
+            else
+            {
+                float a = Mathf.Clamp01(lerpAlpha);
+                tr.localPosition = Vector3.Lerp(tr.localPosition, localPosition, a);
+                tr.localRotation = Quaternion.Normalize(Quaternion.Slerp(tr.localRotation, safeRot, a));
+                tr.localScale = Vector3.Lerp(tr.localScale, safeScale, a);
+            }
+        }
+
+        /// <summary>
         /// Smoothly rejoins all moved/rotated/scaled sliced halves back to their original anatomical transforms,
         /// frees runtime meshes, and restores the pristine uncut Heart mesh.
         /// </summary>
@@ -483,6 +627,10 @@ namespace HoloMedAI.Anatomy
         {
             ClearTrailAndCursorImmediate();
             pieceController?.ResetSelectionAndIsolation();
+            if (!IsApplyingRemoteSync)
+            {
+                OnHeartReset?.Invoke();
+            }
             if (activePieces.Count == 0)
             {
                 SetOriginalRenderersVisible(true);
@@ -756,6 +904,30 @@ namespace HoloMedAI.Anatomy
             return cam.ViewportToWorldPoint(new Vector3(Mathf.Clamp01(normX), 1f - Mathf.Clamp01(normY), depthToHeart));
         }
 
+        private static bool IsIgnoredHelperOrProceduralTransform(Transform candidate, Transform stopRoot)
+        {
+            Transform curr = candidate;
+            while (curr != null)
+            {
+                string objName = curr.name;
+                if (objName.StartsWith("ExplodedParts_Procedural", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("SlicedPiecesRoot", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("SlicePlane", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("SliceHandle", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("HoloProjector", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("KnifeTrailLine", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("KnifeFingertipCursor", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("RemoteDoctorLaserPointer", StringComparison.OrdinalIgnoreCase) ||
+                    objName.StartsWith("HeartPiece", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+                if (curr == stopRoot) break;
+                curr = curr.parent;
+            }
+            return false;
+        }
+
         private void CacheOriginalMeshes()
         {
             if (originalEntries.Count > 0) return;
@@ -763,35 +935,42 @@ namespace HoloMedAI.Anatomy
             Transform root = TargetModel;
             if (root == null) return;
 
+            List<OriginalMeshEntry> activeEntries = new List<OriginalMeshEntry>(4);
+            List<OriginalMeshEntry> fallbackEntries = new List<OriginalMeshEntry>(4);
+
             foreach (MeshFilter mf in root.GetComponentsInChildren<MeshFilter>(true))
             {
                 if (mf == null || mf.sharedMesh == null) continue;
-                string objName = mf.gameObject.name;
-                if (objName.StartsWith("SlicedPiecesRoot", StringComparison.OrdinalIgnoreCase) ||
-                    objName.StartsWith("SlicePlane", StringComparison.OrdinalIgnoreCase) ||
-                    objName.StartsWith("SliceHandle", StringComparison.OrdinalIgnoreCase) ||
-                    objName.StartsWith("HoloProjector", StringComparison.OrdinalIgnoreCase) ||
-                    objName.StartsWith("KnifeTrailLine", StringComparison.OrdinalIgnoreCase) ||
-                    objName.StartsWith("KnifeFingertipCursor", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+                if (IsIgnoredHelperOrProceduralTransform(mf.transform, root)) continue;
 
                 MeshRenderer mr = mf.GetComponent<MeshRenderer>();
                 if (mr == null) continue;
 
-                originalEntries.Add(new OriginalMeshEntry
+                OriginalMeshEntry entry = new OriginalMeshEntry
                 {
                     filter = mf,
                     renderer = mr,
                     sharedMesh = mf.sharedMesh,
                     exteriorMaterial = mr.sharedMaterial
-                });
+                };
+
+                if (mf.gameObject.activeInHierarchy && mr.enabled)
+                {
+                    activeEntries.Add(entry);
+                }
+                else
+                {
+                    fallbackEntries.Add(entry);
+                }
             }
+
+            List<OriginalMeshEntry> chosen = activeEntries.Count > 0 ? activeEntries : fallbackEntries;
+            originalEntries.AddRange(chosen);
         }
 
         private void SpawnInitialPiecesFromOriginal()
         {
+            List<OriginalMeshEntry> validEntries = new List<OriginalMeshEntry>(originalEntries.Count);
             for (int i = 0; i < originalEntries.Count; i++)
             {
                 OriginalMeshEntry entry = originalEntries[i];
@@ -800,7 +979,15 @@ namespace HoloMedAI.Anatomy
                     Debug.LogError($"[MeshKnifeSlicer] Mesh '{entry.sharedMesh?.name}' is not Read/Write enabled! Run HoloMed -> Organ Slicer -> Setup Knife Slicer.");
                     continue;
                 }
+                validEntries.Add(entry);
+            }
 
+            if (validEntries.Count == 0) return;
+
+            // Enforce 1 unified root piece even if multiple child MeshFilters exist, guaranteeing 1 cut = max 2 pieces
+            if (validEntries.Count == 1)
+            {
+                OriginalMeshEntry entry = validEntries[0];
                 Mesh clone = Instantiate(entry.sharedMesh);
                 clone.name = $"{entry.sharedMesh.name}_Piece";
 
@@ -819,7 +1006,7 @@ namespace HoloMedAI.Anatomy
                 Vector3 centeredPos = localPosInRoot + localRotInRoot * Vector3.Scale(localScaleInRoot, centerOffset);
 
                 ActivePiece piece = CreateRuntimePiece(
-                    name: $"HeartPiece_{i}",
+                    name: "HeartPiece",
                     mesh: clone,
                     exteriorMat: entry.exteriorMaterial,
                     restLocalPos: centeredPos,
@@ -831,7 +1018,74 @@ namespace HoloMedAI.Anatomy
                     targetLocalPos: centeredPos);
 
                 activePieces.Add(piece);
+                return;
             }
+
+            Mesh unifiedMesh = BuildUnifiedMeshInRootSpace(validEntries, slicedPiecesRoot);
+            Vector3 unifiedCenter = RecenterMeshVertices(unifiedMesh);
+            ActivePiece unifiedPiece = CreateRuntimePiece(
+                name: "HeartPiece",
+                mesh: unifiedMesh,
+                exteriorMat: validEntries[0].exteriorMaterial,
+                restLocalPos: unifiedCenter,
+                restLocalRot: Quaternion.identity,
+                restLocalScale: Vector3.one,
+                currLocalPos: unifiedCenter,
+                currLocalRot: Quaternion.identity,
+                currLocalScale: Vector3.one,
+                targetLocalPos: unifiedCenter);
+            activePieces.Add(unifiedPiece);
+        }
+
+        private static Mesh BuildUnifiedMeshInRootSpace(List<OriginalMeshEntry> entries, Transform rootSpace)
+        {
+            List<Vector3> verts = new List<Vector3>(65536);
+            List<Vector3> norms = new List<Vector3>(65536);
+            List<Vector2> uvs = new List<Vector2>(65536);
+            List<int> tris = new List<int>(131072);
+
+            Matrix4x4 worldToRoot = rootSpace.worldToLocalMatrix;
+            for (int e = 0; e < entries.Count; e++)
+            {
+                OriginalMeshEntry entry = entries[e];
+                Mesh src = entry.sharedMesh;
+                Matrix4x4 toRoot = worldToRoot * entry.filter.transform.localToWorldMatrix;
+                Matrix4x4 normToRoot = toRoot.inverse.transpose;
+
+                Vector3[] sVerts = src.vertices;
+                Vector3[] sNorms = src.normals;
+                Vector2[] sUvs = src.uv;
+                bool hasNorm = sNorms != null && sNorms.Length == sVerts.Length;
+                bool hasUv = sUvs != null && sUvs.Length == sVerts.Length;
+                int baseOffset = verts.Count;
+
+                for (int i = 0; i < sVerts.Length; i++)
+                {
+                    verts.Add(toRoot.MultiplyPoint3x4(sVerts[i]));
+                    Vector3 n = hasNorm ? normToRoot.MultiplyVector(sNorms[i]).normalized : Vector3.up;
+                    norms.Add(n.sqrMagnitude > 1e-8f ? n : Vector3.up);
+                    uvs.Add(hasUv ? sUvs[i] : Vector2.zero);
+                }
+
+                for (int sm = 0; sm < src.subMeshCount; sm++)
+                {
+                    int[] smTris = src.GetTriangles(sm);
+                    for (int t = 0; t < smTris.Length; t++)
+                    {
+                        tris.Add(baseOffset + smTris[t]);
+                    }
+                }
+            }
+
+            Mesh unified = new Mesh();
+            unified.name = "HeartUnified_Piece";
+            unified.indexFormat = verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            unified.SetVertices(verts);
+            unified.SetNormals(norms);
+            unified.SetUVs(0, uvs);
+            unified.SetIndices(tris, MeshTopology.Triangles, 0);
+            unified.RecalculateBounds();
+            return unified;
         }
 
         private ActivePiece CreateRuntimePiece(
@@ -1013,15 +1267,41 @@ namespace HoloMedAI.Anatomy
 
         private void EnsureInteriorMaterial()
         {
-            if (cutInteriorMaterial != null) return;
-            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            cutInteriorMaterial = new Material(urpLit);
-            cutInteriorMaterial.name = "HeartCutInterior_Runtime";
-            Color deepCrimson = new Color(0.42f, 0.055f, 0.07f, 1f);
-            if (cutInteriorMaterial.HasProperty("_BaseColor")) cutInteriorMaterial.SetColor("_BaseColor", deepCrimson);
-            if (cutInteriorMaterial.HasProperty("_Color")) cutInteriorMaterial.SetColor("_Color", deepCrimson);
-            if (cutInteriorMaterial.HasProperty("_Smoothness")) cutInteriorMaterial.SetFloat("_Smoothness", 0.35f);
-            if (cutInteriorMaterial.HasProperty("_Metallic")) cutInteriorMaterial.SetFloat("_Metallic", 0.0f);
+            if (cutInteriorMaterial == null)
+            {
+                Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                runtimeInteriorMaterial = new Material(urpLit);
+                runtimeInteriorMaterial.name = "HeartCutInterior_Runtime";
+                ApplyWarmDoubleSidedSettings(runtimeInteriorMaterial);
+                cutInteriorMaterial = runtimeInteriorMaterial;
+                return;
+            }
+
+            if (Application.isPlaying && runtimeInteriorMaterial == null &&
+                cutInteriorMaterial.HasProperty("_Cull") && cutInteriorMaterial.GetFloat("_Cull") > 0.5f)
+            {
+                runtimeInteriorMaterial = new Material(cutInteriorMaterial);
+                runtimeInteriorMaterial.name = $"{cutInteriorMaterial.name}_DoubleSidedRuntime";
+                ApplyWarmDoubleSidedSettings(runtimeInteriorMaterial);
+                cutInteriorMaterial = runtimeInteriorMaterial;
+            }
+        }
+
+        private static void ApplyWarmDoubleSidedSettings(Material mat)
+        {
+            if (mat == null) return;
+            Color warmCrimson = new Color(0.56f, 0.08f, 0.10f, 1f);
+            Color warmSubsurfaceGlow = new Color(0.18f, 0.025f, 0.032f, 1f);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", warmCrimson);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", warmCrimson);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.35f);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.0f);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0.0f);
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", warmSubsurfaceGlow);
+            }
         }
 
         private void EnsureKnifeLineRenderer()
@@ -1140,9 +1420,35 @@ namespace HoloMedAI.Anatomy
             return (centerDist - projectedExtent) < -1e-4f && (centerDist + projectedExtent) > 1e-4f;
         }
 
+        private readonly struct BoundarySegment
+        {
+            public readonly int splitIdA;
+            public readonly int splitIdB;
+            public readonly Vector3 posA;
+            public readonly Vector3 posB;
+
+            public BoundarySegment(int a, int b, Vector3 pa, Vector3 pb)
+            {
+                splitIdA = a;
+                splitIdB = b;
+                posA = pa;
+                posB = pb;
+            }
+        }
+
+        private struct CapLoopInfo
+        {
+            public List<Vector2> pts;
+            public float signedArea;
+            public float absArea;
+            public int depth;
+            public int parentIndex;
+        }
+
         /// <summary>
-        /// Splits a mesh cleanly along (localPoint, localNormal) into positive and negative closed solid halves
-        /// with Submesh 1 capped across stitched 2D contour loops.
+        /// Splits a mesh cleanly along (localPoint, localNormal) into at most TWO unified solid halves
+        /// (positive and negative, never splitting disconnected islands) with Submesh 1 capped across
+        /// topological directed contours and bridged inner-chamber holes.
         /// </summary>
         private bool SplitMeshSolid(
             Mesh sourceMesh,
@@ -1177,6 +1483,8 @@ namespace HoloMedAI.Anatomy
             for (int i = 0; i < vertCount; i++)
             {
                 float d = Vector3.Dot(srcVerts[i] - localPoint, localNormal);
+                // Symbolic perturbation keeps every vertex strictly off d == 0 so cut edges remain non-degenerate
+                if (Mathf.Abs(d) < 1e-6f) d = 1e-5f;
                 signedDistances[i] = d;
                 posVertMap[i] = -1;
                 negVertMap[i] = -1;
@@ -1202,7 +1510,7 @@ namespace HoloMedAI.Anatomy
             // Cache edge intersections across shared edges so boundary loops connect by integer ID in O(E)
             Dictionary<long, int> posEdgeVertCache = new Dictionary<long, int>(1024);
             Dictionary<long, int> negEdgeVertCache = new Dictionary<long, int>(1024);
-            List<Vector3> boundarySegPoints = new List<Vector3>(1024);
+            List<BoundarySegment> boundarySegments = new List<BoundarySegment>(2048);
 
             int CopyOriginalVert(int srcIdx, bool toPositive)
             {
@@ -1284,7 +1592,7 @@ namespace HoloMedAI.Anatomy
                     }
                     else
                     {
-                        // Determine which single vertex sits alone on one side (keeping cyclic winding Order A -> B -> C)
+                        // Determine which single vertex sits alone on one side (keeping cyclic winding A -> B -> C)
                         int iso, o1, o2;
                         float dIso, dO1, dO2;
                         bool isoIsPositive;
@@ -1335,29 +1643,32 @@ namespace HoloMedAI.Anatomy
                         oppTriTarget.Add(oppSide_B);
                         oppTriTarget.Add(oppSide_A);
 
-                        // Collect intersection segment on the cut plane for exterior shell triangles (sm == 0)
-                        if (sm == 0)
+                        // Collect oriented boundary segment across ALL submeshes (exterior + previous cut caps)
+                        int posSplitA = isoIsPositive ? isoSide_A : oppSide_A;
+                        int posSplitB = isoIsPositive ? isoSide_B : oppSide_B;
+                        Vector3 pA = posVerts[posSplitA];
+                        Vector3 pB = posVerts[posSplitB];
+                        if (posSplitA != posSplitB && Vector3.SqrMagnitude(pB - pA) > 1e-12f)
                         {
-                            Vector3 splitA = posVerts[isoIsPositive ? isoSide_A : oppSide_A];
-                            Vector3 splitB = posVerts[isoIsPositive ? isoSide_B : oppSide_B];
-                            if (Vector3.SqrMagnitude(splitB - splitA) > 1e-10f)
-                            {
-                                boundarySegPoints.Add(splitA);
-                                boundarySegPoints.Add(splitB);
-                            }
+                            boundarySegments.Add(isoIsPositive
+                                ? new BoundarySegment(posSplitA, posSplitB, pA, pB)
+                                : new BoundarySegment(posSplitB, posSplitA, pB, pA));
                         }
                     }
                 }
             }
 
-            if (posSub0.Count < minPieceTriangles * 3 || negSub0.Count < minPieceTriangles * 3)
+            int posTotalTris = posSub0.Count + posSub1.Count;
+            int negTotalTris = negSub0.Count + negSub1.Count;
+            int minTriIndices = Mathf.Max(1, minPieceTriangles) * 3;
+            if (posSub0.Count == 0 || negSub0.Count == 0 || posTotalTris < minTriIndices || negTotalTris < minTriIndices)
             {
                 return false;
             }
 
             // Cap cut hole solidly on Submesh 1 with outward normals and opposing windings
             BuildSolidCapsFromBoundarySegments(
-                boundarySegPoints,
+                boundarySegments,
                 localPoint,
                 localNormal,
                 posVerts, posNormals, posUvs, posSub1,
@@ -1407,254 +1718,378 @@ namespace HoloMedAI.Anatomy
         }
 
         /// <summary>
-        /// Projects boundary segments onto the cut plane's 2D orthonormal basis, welds intersection vertices
-        /// via spatial integer-grid hashing, stitches multi-loop contours (e.g. bilateral chambers) with exact
-        /// 2D Shoelace signed area, and triangulates Submesh 1 caps with verified opposing outward windings.
+        /// Traces exact directed topological contours on the cutting plane, bridges only unbalanced open seams
+        /// (without welding distinct adjacent folds), simplifies via Closed Ramer-Douglas-Peucker, merges inner
+        /// chamber hole contours into outer walls via mutual-visibility bridges, and triangulates Submesh 1 caps
+        /// with consistent outward normals (+/- planeNormal) so no dark un-capped crescent appears.
         /// </summary>
         private static void BuildSolidCapsFromBoundarySegments(
-            List<Vector3> segmentPairs,
+            List<BoundarySegment> segments,
             Vector3 planeOrigin,
             Vector3 planeNormal,
             List<Vector3> posVerts, List<Vector3> posNormals, List<Vector2> posUvs, List<int> posSub1,
             List<Vector3> negVerts, List<Vector3> negNormals, List<Vector2> negUvs, List<int> negSub1)
         {
-            if (segmentPairs == null || segmentPairs.Count < 6) return;
+            if (segments == null || segments.Count < 3) return;
 
             // Build 2D orthonormal basis (tangentU, tangentV) on cut plane
             Vector3 refAxis = Mathf.Abs(planeNormal.y) < 0.9f ? Vector3.up : Vector3.right;
             Vector3 tangentU = Vector3.Cross(refAxis, planeNormal).normalized;
             Vector3 tangentV = Vector3.Cross(planeNormal, tangentU).normalized;
 
-            // Pre-compute planar extents for scale-adaptive integer-grid spatial hashing
+            Dictionary<int, int> splitIdToNode = new Dictionary<int, int>(segments.Count);
+            List<Vector2> nodePts2D = new List<Vector2>(segments.Count);
+
             float rawMinU = float.MaxValue, rawMaxU = float.MinValue;
             float rawMinV = float.MaxValue, rawMaxV = float.MinValue;
-            for (int i = 0; i < segmentPairs.Count; i++)
+
+            int GetOrAddNode(int splitId, Vector3 pt3D)
             {
-                Vector3 rel = segmentPairs[i] - planeOrigin;
+                if (splitIdToNode.TryGetValue(splitId, out int existing)) return existing;
+
+                Vector3 rel = pt3D - planeOrigin;
                 float u = Vector3.Dot(rel, tangentU);
                 float v = Vector3.Dot(rel, tangentV);
                 if (u < rawMinU) rawMinU = u;
                 if (u > rawMaxU) rawMaxU = u;
                 if (v < rawMinV) rawMinV = v;
                 if (v > rawMaxV) rawMaxV = v;
+
+                int nodeId = nodePts2D.Count;
+                splitIdToNode[splitId] = nodeId;
+                nodePts2D.Add(new Vector2(u, v));
+                return nodeId;
             }
-            float sliceSpan = Mathf.Max(0.01f, Mathf.Max(rawMaxU - rawMinU, rawMaxV - rawMinV));
-            float weldCell = Mathf.Max(1e-5f, sliceSpan * 1.5e-4f);
-            float invWeldCell = 1f / weldCell;
 
-            // Quantize and weld intersection vertices onto the cut plane via spatial integer-grid hashing
-            Dictionary<Vector2Int, int> cellToId = new Dictionary<Vector2Int, int>(segmentPairs.Count);
-            List<Vector2> pts2D = new List<Vector2>(segmentPairs.Count);
-            List<Vector3> pts3D = new List<Vector3>(segmentPairs.Count);
-
-            int GetPointId(Vector3 worldPt)
+            List<int> edgeFrom = new List<int>(segments.Count + 16);
+            List<int> edgeTo = new List<int>(segments.Count + 16);
+            for (int i = 0; i < segments.Count; i++)
             {
-                Vector3 rel = worldPt - planeOrigin;
-                float u = Vector3.Dot(rel, tangentU);
-                float v = Vector3.Dot(rel, tangentV);
-                int qx = Mathf.RoundToInt(u * invWeldCell);
-                int qy = Mathf.RoundToInt(v * invWeldCell);
-                Vector2Int key = new Vector2Int(qx, qy);
-                if (cellToId.TryGetValue(key, out int id)) return id;
-
-                // Also check immediate 3x3 neighboring grid cells within weldCell radius to eliminate UV/boundary cracks
-                for (int dx = -1; dx <= 1; dx++)
+                BoundarySegment seg = segments[i];
+                int nA = GetOrAddNode(seg.splitIdA, seg.posA);
+                int nB = GetOrAddNode(seg.splitIdB, seg.posB);
+                if (nA != nB)
                 {
-                    for (int dy = -1; dy <= 1; dy++)
+                    edgeFrom.Add(nA);
+                    edgeTo.Add(nB);
+                }
+            }
+
+            int nodeCount = nodePts2D.Count;
+            if (nodeCount < 3 || edgeFrom.Count < 3) return;
+
+            float sliceSpan = Mathf.Max(0.01f, Mathf.Max(rawMaxU - rawMinU, rawMaxV - rawMinV));
+            int[] inDeg = new int[nodeCount];
+            int[] outDeg = new int[nodeCount];
+            for (int e = 0; e < edgeFrom.Count; e++)
+            {
+                outDeg[edgeFrom[e]]++;
+                inDeg[edgeTo[e]]++;
+            }
+
+            // Weld ONLY unbalanced nodes (open mesh seams or Submesh 0 <-> Submesh 1 transitions on re-cuts)
+            // so already-closed manifold contours never collide across narrow creases.
+            int[] nodeRep = new int[nodeCount];
+            for (int i = 0; i < nodeCount; i++) nodeRep[i] = i;
+
+            int FindRep(int x)
+            {
+                while (nodeRep[x] != x)
+                {
+                    nodeRep[x] = nodeRep[nodeRep[x]];
+                    x = nodeRep[x];
+                }
+                return x;
+            }
+
+            List<int> unbalancedNodes = new List<int>(64);
+            for (int i = 0; i < nodeCount; i++)
+            {
+                if (inDeg[i] != outDeg[i]) unbalancedNodes.Add(i);
+            }
+
+            if (unbalancedNodes.Count >= 2)
+            {
+                float weldTol = Mathf.Max(1e-5f, sliceSpan * 2.5e-4f);
+                float weldTolSq = weldTol * weldTol;
+                float invWeld = 1f / weldTol;
+                Dictionary<Vector2Int, List<int>> unbalGrid = new Dictionary<Vector2Int, List<int>>(unbalancedNodes.Count);
+
+                for (int i = 0; i < unbalancedNodes.Count; i++)
+                {
+                    int nid = unbalancedNodes[i];
+                    Vector2 p = nodePts2D[nid];
+                    Vector2Int cell = new Vector2Int(Mathf.RoundToInt(p.x * invWeld), Mathf.RoundToInt(p.y * invWeld));
+                    int mergedInto = -1;
+
+                    for (int dx = -1; dx <= 1 && mergedInto < 0; dx++)
                     {
-                        if (dx == 0 && dy == 0) continue;
-                        if (cellToId.TryGetValue(new Vector2Int(qx + dx, qy + dy), out int neighborId))
+                        for (int dy = -1; dy <= 1 && mergedInto < 0; dy++)
                         {
-                            Vector2 existing = pts2D[neighborId];
-                            if ((existing.x - u) * (existing.x - u) + (existing.y - v) * (existing.y - v) <= weldCell * weldCell * 2.25f)
+                            if (!unbalGrid.TryGetValue(new Vector2Int(cell.x + dx, cell.y + dy), out List<int> bucket)) continue;
+                            for (int b = 0; b < bucket.Count; b++)
                             {
-                                cellToId[key] = neighborId;
-                                return neighborId;
+                                int cand = bucket[b];
+                                if (Vector2.SqrMagnitude(nodePts2D[cand] - p) <= weldTolSq)
+                                {
+                                    mergedInto = FindRep(cand);
+                                    break;
+                                }
                             }
                         }
                     }
-                }
 
-                id = pts2D.Count;
-                cellToId[key] = id;
-                Vector2 p2 = new Vector2(u, v);
-                pts2D.Add(p2);
-                pts3D.Add(planeOrigin + tangentU * u + tangentV * v);
-                return id;
-            }
-
-            Dictionary<int, List<int>> adjacency = new Dictionary<int, List<int>>(segmentPairs.Count);
-            void AddEdge(int a, int b)
-            {
-                if (a == b) return;
-                if (!adjacency.TryGetValue(a, out List<int> listA))
-                {
-                    listA = new List<int>(2);
-                    adjacency[a] = listA;
-                }
-                if (!listA.Contains(b)) listA.Add(b);
-            }
-
-            for (int i = 0; i + 1 < segmentPairs.Count; i += 2)
-            {
-                int idA = GetPointId(segmentPairs[i]);
-                int idB = GetPointId(segmentPairs[i + 1]);
-                AddEdge(idA, idB);
-                AddEdge(idB, idA);
-            }
-
-            // Heal any isolated odd-degree boundary endpoints caused by mesh seam tolerances
-            List<int> oddVertices = new List<int>(16);
-            foreach (var kv in adjacency)
-            {
-                if ((kv.Value.Count & 1) == 1) oddVertices.Add(kv.Key);
-            }
-            if (oddVertices.Count >= 2)
-            {
-                float maxStitchSq = Mathf.Pow(Mathf.Max(weldCell * 8f, sliceSpan * 0.015f), 2f);
-                bool[] paired = new bool[oddVertices.Count];
-                for (int i = 0; i < oddVertices.Count; i++)
-                {
-                    if (paired[i]) continue;
-                    int va = oddVertices[i];
-                    int bestJ = -1;
-                    float bestSq = maxStitchSq;
-                    for (int j = i + 1; j < oddVertices.Count; j++)
+                    if (mergedInto >= 0)
                     {
-                        if (paired[j]) continue;
-                        int vb = oddVertices[j];
-                        if (adjacency[va].Contains(vb)) continue;
-                        float dSq = Vector2.SqrMagnitude(pts2D[va] - pts2D[vb]);
+                        nodeRep[nid] = mergedInto;
+                    }
+                    else
+                    {
+                        if (!unbalGrid.TryGetValue(cell, out List<int> bucket))
+                        {
+                            bucket = new List<int>(2);
+                            unbalGrid[cell] = bucket;
+                        }
+                        bucket.Add(nid);
+                    }
+                }
+
+                for (int e = 0; e < edgeFrom.Count; e++)
+                {
+                    edgeFrom[e] = FindRep(edgeFrom[e]);
+                    edgeTo[e] = FindRep(edgeTo[e]);
+                }
+            }
+
+            // Recompute active degrees after seam welding and bridge any remaining open-edge deficits
+            Array.Clear(inDeg, 0, nodeCount);
+            Array.Clear(outDeg, 0, nodeCount);
+            for (int e = 0; e < edgeFrom.Count; e++)
+            {
+                if (edgeFrom[e] == edgeTo[e]) continue;
+                outDeg[edgeFrom[e]]++;
+                inDeg[edgeTo[e]]++;
+            }
+
+            List<int> needOutgoing = new List<int>(16); // nodes where a path stopped prematurely (in > out)
+            List<int> needIncoming = new List<int>(16); // nodes where a path began (out > in)
+            for (int i = 0; i < nodeCount; i++)
+            {
+                int diff = inDeg[i] - outDeg[i];
+                for (int k = 0; k < diff; k++) needOutgoing.Add(i);
+                for (int k = 0; k < -diff; k++) needIncoming.Add(i);
+            }
+
+            if (needOutgoing.Count > 0 && needIncoming.Count > 0)
+            {
+                float maxGapSq = Mathf.Pow(Mathf.Max(sliceSpan * 0.03f, 2e-3f), 2f);
+                bool[] usedHead = new bool[needIncoming.Count];
+                for (int i = 0; i < needOutgoing.Count; i++)
+                {
+                    int tailNode = needOutgoing[i];
+                    int bestH = -1;
+                    float bestSq = maxGapSq;
+                    for (int j = 0; j < needIncoming.Count; j++)
+                    {
+                        if (usedHead[j]) continue;
+                        int headNode = needIncoming[j];
+                        if (headNode == tailNode) continue;
+                        float dSq = Vector2.SqrMagnitude(nodePts2D[tailNode] - nodePts2D[headNode]);
                         if (dSq < bestSq)
                         {
                             bestSq = dSq;
-                            bestJ = j;
+                            bestH = j;
                         }
                     }
-                    if (bestJ >= 0)
+                    if (bestH >= 0)
                     {
-                        int vb = oddVertices[bestJ];
-                        paired[i] = true;
-                        paired[bestJ] = true;
-                        AddEdge(va, vb);
-                        AddEdge(vb, va);
+                        usedHead[bestH] = true;
+                        int headNode = needIncoming[bestH];
+                        edgeFrom.Add(tailNode);
+                        edgeTo.Add(headNode);
+                        outDeg[tailNode]++;
+                        inDeg[headNode]++;
                     }
                 }
             }
 
-            // Walk all disconnected closed contour loops (e.g. left & right ventricular chambers)
-            HashSet<long> usedEdges = new HashSet<long>();
-            List<List<int>> loops = new List<List<int>>();
+            // Build directed outgoing adjacency and strip any residual dead-end spurs iteratively
+            int totalEdges = edgeFrom.Count;
+            bool[] edgeActive = new bool[totalEdges];
+            List<int>[] outEdges = new List<int>[nodeCount];
+            List<int>[] inEdges = new List<int>[nodeCount];
+            Array.Clear(inDeg, 0, nodeCount);
+            Array.Clear(outDeg, 0, nodeCount);
 
-            long MakeEdgeKey(int a, int b) => ((long)Mathf.Min(a, b) << 32) | (uint)Mathf.Max(a, b);
-            float simplifyMinSq = Mathf.Pow(Mathf.Max(1e-5f, sliceSpan * 0.002f), 2f);
-            float closeGapMaxSq = Mathf.Pow(Mathf.Max(weldCell * 8f, sliceSpan * 0.02f), 2f);
-
-            foreach (var kv in adjacency)
+            for (int e = 0; e < totalEdges; e++)
             {
-                int startNode = kv.Key;
-                List<int> neighbors = kv.Value;
-                for (int nIdx = 0; nIdx < neighbors.Count; nIdx++)
+                int u = edgeFrom[e];
+                int v = edgeTo[e];
+                if (u == v) continue;
+                edgeActive[e] = true;
+                (outEdges[u] ??= new List<int>(2)).Add(e);
+                (inEdges[v] ??= new List<int>(2)).Add(e);
+                outDeg[u]++;
+                inDeg[v]++;
+            }
+
+            Queue<int> deadNodes = new Queue<int>(32);
+            for (int i = 0; i < nodeCount; i++)
+            {
+                if ((inDeg[i] == 0) != (outDeg[i] == 0))
                 {
-                    int nextNode = neighbors[nIdx];
-                    if (usedEdges.Contains(MakeEdgeKey(startNode, nextNode))) continue;
-
-                    List<int> loop = new List<int>(64) { startNode };
-                    int prev = startNode;
-                    int curr = nextNode;
-                    usedEdges.Add(MakeEdgeKey(startNode, nextNode));
-                    bool closedCleanly = false;
-
-                    int safety = 0;
-                    while (curr != startNode && safety++ < 16384)
+                    deadNodes.Enqueue(i);
+                }
+            }
+            while (deadNodes.Count > 0)
+            {
+                int n = deadNodes.Dequeue();
+                if (inDeg[n] == 0 && outEdges[n] != null)
+                {
+                    for (int k = 0; k < outEdges[n].Count; k++)
                     {
-                        loop.Add(curr);
-                        if (!adjacency.TryGetValue(curr, out List<int> adj) || adj.Count == 0) break;
+                        int e = outEdges[n][k];
+                        if (!edgeActive[e]) continue;
+                        edgeActive[e] = false;
+                        outDeg[n]--;
+                        int dest = edgeTo[e];
+                        inDeg[dest]--;
+                        if (inDeg[dest] == 0 && outDeg[dest] > 0) deadNodes.Enqueue(dest);
+                    }
+                }
+                if (outDeg[n] == 0 && inEdges[n] != null)
+                {
+                    for (int k = 0; k < inEdges[n].Count; k++)
+                    {
+                        int e = inEdges[n][k];
+                        if (!edgeActive[e]) continue;
+                        edgeActive[e] = false;
+                        inDeg[n]--;
+                        int src = edgeFrom[e];
+                        outDeg[src]--;
+                        if (outDeg[src] == 0 && inDeg[src] > 0) deadNodes.Enqueue(src);
+                    }
+                }
+            }
 
-                        int chosen = -1;
-                        if (adj.Count == 2)
+            // Walk all closed directed cycles (decomposing Eulerian multi-branch junctions cleanly by sharpest left turn)
+            float rdpEps = Mathf.Max(1e-5f, sliceSpan * 8e-4f);
+            float minLoopArea = sliceSpan * sliceSpan * 1e-6f;
+            List<CapLoopInfo> rawLoops = new List<CapLoopInfo>(16);
+
+            for (int startEdge = 0; startEdge < totalEdges; startEdge++)
+            {
+                if (!edgeActive[startEdge]) continue;
+
+                int startNode = edgeFrom[startEdge];
+                int prevNode = startNode;
+                int currNode = edgeTo[startEdge];
+                edgeActive[startEdge] = false;
+
+                List<Vector2> poly = new List<Vector2>(128) { nodePts2D[startNode] };
+                int safety = 0;
+
+                while (currNode != startNode && safety++ < 32768)
+                {
+                    poly.Add(nodePts2D[currNode]);
+                    List<int> cands = outEdges[currNode];
+                    if (cands == null || cands.Count == 0) break;
+
+                    int chosenEdge = -1;
+                    if (cands.Count == 1)
+                    {
+                        if (edgeActive[cands[0]]) chosenEdge = cands[0];
+                    }
+                    else
+                    {
+                        Vector2 backDir = (nodePts2D[prevNode] - nodePts2D[currNode]).normalized;
+                        float bestScore = float.MaxValue;
+                        for (int k = 0; k < cands.Count; k++)
                         {
-                            for (int k = 0; k < adj.Count; k++)
+                            int ce = cands[k];
+                            if (!edgeActive[ce]) continue;
+                            int nextNode = edgeTo[ce];
+                            Vector2 outDir = (nodePts2D[nextNode] - nodePts2D[currNode]).normalized;
+                            float angle = Mathf.Atan2(backDir.x * outDir.y - backDir.y * outDir.x, Vector2.Dot(backDir, outDir));
+                            if (angle <= 0f) angle += Mathf.PI * 2f;
+                            if (angle < bestScore)
                             {
-                                int cand = adj[k];
-                                if (cand == prev) continue;
-                                if (!usedEdges.Contains(MakeEdgeKey(curr, cand)))
-                                {
-                                    chosen = cand;
-                                    break;
-                                }
+                                bestScore = angle;
+                                chosenEdge = ce;
                             }
                         }
-                        else
+                    }
+
+                    if (chosenEdge < 0) break;
+                    edgeActive[chosenEdge] = false;
+                    prevNode = currNode;
+                    currNode = edgeTo[chosenEdge];
+                }
+
+                if (currNode == startNode && poly.Count >= 3)
+                {
+                    List<Vector2> simplified = SimplifyClosedLoopRDP(poly, rdpEps, maxVerts: 720);
+                    if (simplified.Count >= 3)
+                    {
+                        float area = ComputeSignedArea2D(simplified);
+                        float absArea = Mathf.Abs(area);
+                        if (absArea >= minLoopArea)
                         {
-                            // At T-junction/multi-branch nodes, prefer continuing along minimum turning angle
-                            Vector2 incomingDir = (pts2D[curr] - pts2D[prev]).normalized;
-                            float bestAlign = -2f;
-                            for (int k = 0; k < adj.Count; k++)
+                            rawLoops.Add(new CapLoopInfo
                             {
-                                int cand = adj[k];
-                                if (cand == prev) continue;
-                                if (usedEdges.Contains(MakeEdgeKey(curr, cand))) continue;
-                                Vector2 outDir = (pts2D[cand] - pts2D[curr]).normalized;
-                                float align = Vector2.Dot(incomingDir, outDir);
-                                if (cand == startNode && loop.Count >= 3) align += 0.25f;
-                                if (align > bestAlign)
-                                {
-                                    bestAlign = align;
-                                    chosen = cand;
-                                }
-                            }
-                        }
-
-                        if (chosen < 0)
-                        {
-                            for (int k = 0; k < adj.Count; k++)
-                            {
-                                if (adj[k] == startNode)
-                                {
-                                    chosen = startNode;
-                                    break;
-                                }
-                            }
-                            if (chosen < 0) break;
-                        }
-
-                        usedEdges.Add(MakeEdgeKey(curr, chosen));
-                        prev = curr;
-                        curr = chosen;
-                    }
-
-                    if (curr == startNode)
-                    {
-                        closedCleanly = true;
-                    }
-                    else if (loop.Count >= 3 && Vector2.SqrMagnitude(pts2D[loop[loop.Count - 1]] - pts2D[startNode]) <= closeGapMaxSq)
-                    {
-                        closedCleanly = true;
-                    }
-
-                    if (closedCleanly && loop.Count >= 3)
-                    {
-                        List<int> simplified = SimplifyLoopCollinear(loop, pts2D, simplifyMinSq, 384);
-                        if (simplified.Count >= 3)
-                        {
-                            loops.Add(simplified);
+                                pts = simplified,
+                                signedArea = area,
+                                absArea = absArea,
+                                depth = 0,
+                                parentIndex = -1
+                            });
                         }
                     }
                 }
             }
 
-            // Normalize planar UVs relative to loop bounds
+            if (rawLoops.Count == 0) return;
+
+            // Compute Even-Odd containment depth so inner chamber holes (depth % 2 == 1) bridge into outer walls
+            for (int i = 0; i < rawLoops.Count; i++)
+            {
+                CapLoopInfo ci = rawLoops[i];
+                Vector2 probe = ComputeLoopTestPoint(ci.pts);
+                int depth = 0;
+                int smallestParent = -1;
+                float smallestParentArea = float.MaxValue;
+
+                for (int j = 0; j < rawLoops.Count; j++)
+                {
+                    if (i == j) continue;
+                    if (rawLoops[j].absArea <= ci.absArea) continue;
+                    if (IsPointInPolygon2D(probe, rawLoops[j].pts))
+                    {
+                        depth++;
+                        if (rawLoops[j].absArea < smallestParentArea)
+                        {
+                            smallestParentArea = rawLoops[j].absArea;
+                            smallestParent = j;
+                        }
+                    }
+                }
+
+                ci.depth = depth;
+                ci.parentIndex = smallestParent;
+                rawLoops[i] = ci;
+            }
+
             float spanU = Mathf.Max(0.01f, rawMaxU - rawMinU);
             float spanV = Mathf.Max(0.01f, rawMaxV - rawMinV);
 
             Vector3 posCapNormal = -planeNormal;
             Vector3 negCapNormal = planeNormal;
-            float minLoopArea = sliceSpan * sliceSpan * 1e-6f;
 
             void EmitVerifiedTri(List<int> targetTris, List<Vector3> verts, int ia, int ib, int ic, Vector3 expectedNormal)
             {
                 Vector3 cross = Vector3.Cross(verts[ib] - verts[ia], verts[ic] - verts[ia]);
+                if (Vector3.SqrMagnitude(cross) <= 1e-16f) return;
+
                 if (Vector3.Dot(cross, expectedNormal) >= 0f)
                 {
                     targetTris.Add(ia);
@@ -1669,133 +2104,369 @@ namespace HoloMedAI.Anatomy
                 }
             }
 
-            for (int l = 0; l < loops.Count; l++)
+            List<Vector2> childHoleScratch = new List<Vector2>();
+            for (int i = 0; i < rawLoops.Count; i++)
             {
-                List<int> loopIds = loops[l];
-                if (loopIds.Count < 3) continue;
+                if ((rawLoops[i].depth & 1) != 0) continue; // Only start from solid regions (depth 0, 2, ...)
 
-                // Exact 2D Shoelace signed area per disconnected loop
-                float signedArea = ComputeSignedArea2D(loopIds, pts2D);
-                if (Mathf.Abs(signedArea) < minLoopArea) continue;
+                List<Vector2> outerCCW = new List<Vector2>(rawLoops[i].pts);
+                if (rawLoops[i].signedArea < 0f) outerCCW.Reverse();
 
-                // Ensure CCW order in (tangentU, tangentV) where cross(uAxis, vAxis) = +planeNormal
-                if (signedArea < 0f)
+                List<List<Vector2>> holeLoopsCW = null;
+                for (int c = 0; c < rawLoops.Count; c++)
                 {
-                    loopIds.Reverse();
+                    if (rawLoops[c].depth == rawLoops[i].depth + 1 && rawLoops[c].parentIndex == i)
+                    {
+                        childHoleScratch.Clear();
+                        childHoleScratch.AddRange(rawLoops[c].pts);
+                        if (rawLoops[c].signedArea > 0f) childHoleScratch.Reverse();
+                        (holeLoopsCW ??= new List<List<Vector2>>(4)).Add(new List<Vector2>(childHoleScratch));
+                    }
                 }
 
-                // Append dedicated flat-normal cap vertices for both halves
-                int n = loopIds.Count;
+                List<Vector2> mergedPoly = (holeLoopsCW != null && holeLoopsCW.Count > 0)
+                    ? BridgeHolesIntoOuterPolygon(outerCCW, holeLoopsCW)
+                    : outerCCW;
+
+                if (mergedPoly.Count < 3) continue;
+
+                int n = mergedPoly.Count;
                 int[] posIndices = new int[n];
                 int[] negIndices = new int[n];
-                Vector2[] loop2D = new Vector2[n];
-                Vector3 centroid3D = Vector3.zero;
-                Vector2 centroid2D = Vector2.zero;
+                Vector2[] poly2D = new Vector2[n];
 
-                for (int i = 0; i < n; i++)
+                for (int k = 0; k < n; k++)
                 {
-                    int pid = loopIds[i];
-                    Vector3 wp = pts3D[pid];
-                    Vector2 p2 = pts2D[pid];
-                    loop2D[i] = p2;
-                    centroid3D += wp;
-                    centroid2D += p2;
-
+                    Vector2 p2 = mergedPoly[k];
+                    poly2D[k] = p2;
+                    Vector3 wp = planeOrigin + tangentU * p2.x + tangentV * p2.y;
                     Vector2 uv = new Vector2((p2.x - rawMinU) / spanU, (p2.y - rawMinV) / spanV);
 
-                    posIndices[i] = posVerts.Count;
+                    posIndices[k] = posVerts.Count;
                     posVerts.Add(wp);
                     posNormals.Add(posCapNormal);
                     posUvs.Add(uv);
 
-                    negIndices[i] = negVerts.Count;
+                    negIndices[k] = negVerts.Count;
                     negVerts.Add(wp);
                     negNormals.Add(negCapNormal);
                     negUvs.Add(uv);
                 }
 
-                // Triangulate loop cleanly with Ear Clipping; fallback cleanly to Centroid Fan if self-intersecting/degenerate
-                List<int> localTris = new List<int>((n - 2) * 3);
-                if (!TryEarClipCCW(loop2D, localTris))
-                {
-                    localTris.Clear();
-                    centroid3D /= n;
-                    centroid2D /= n;
-                    Vector2 cUv = new Vector2((centroid2D.x - rawMinU) / spanU, (centroid2D.y - rawMinV) / spanV);
+                List<int> localTris = new List<int>(Mathf.Max(3, (n - 2) * 3));
+                TryEarClipCCW(poly2D, sliceSpan, localTris);
 
-                    int posCenterIdx = posVerts.Count;
-                    posVerts.Add(centroid3D);
-                    posNormals.Add(posCapNormal);
-                    posUvs.Add(cUv);
-
-                    int negCenterIdx = negVerts.Count;
-                    negVerts.Add(centroid3D);
-                    negNormals.Add(negCapNormal);
-                    negUvs.Add(cUv);
-
-                    for (int i = 0; i < n; i++)
-                    {
-                        int next = (i + 1) % n;
-                        EmitVerifiedTri(posSub1, posVerts, posCenterIdx, posIndices[next], posIndices[i], posCapNormal);
-                        EmitVerifiedTri(negSub1, negVerts, negCenterIdx, negIndices[i], negIndices[next], negCapNormal);
-                    }
-                    continue;
-                }
-
-                // Emit Ear-Clipped triangles with verified opposite outward normals for Positive vs Negative half
                 for (int t = 0; t + 2 < localTris.Count; t += 3)
                 {
                     int a = localTris[t];
                     int b = localTris[t + 1];
-                    int c = localTris[t + 2];
-
-                    EmitVerifiedTri(negSub1, negVerts, negIndices[a], negIndices[b], negIndices[c], negCapNormal);
-                    EmitVerifiedTri(posSub1, posVerts, posIndices[a], posIndices[c], posIndices[b], posCapNormal);
+                    int cIdx = localTris[t + 2];
+                    EmitVerifiedTri(negSub1, negVerts, negIndices[a], negIndices[b], negIndices[cIdx], negCapNormal);
+                    EmitVerifiedTri(posSub1, posVerts, posIndices[a], posIndices[cIdx], posIndices[b], posCapNormal);
                 }
             }
         }
 
-        private static List<int> SimplifyLoopCollinear(List<int> loop, List<Vector2> pts2D, float minSqDist, int maxVerts)
+        private static List<Vector2> SimplifyClosedLoopRDP(List<Vector2> poly, float eps, int maxVerts)
         {
-            List<int> clean = new List<int>(loop.Count);
+            if (poly == null || poly.Count <= 4) return poly ?? new List<Vector2>();
+
+            float minSq = (eps * 0.25f) * (eps * 0.25f);
+            List<Vector2> cleaned = new List<Vector2>(poly.Count);
+            for (int i = 0; i < poly.Count; i++)
+            {
+                Vector2 p = poly[i];
+                if (cleaned.Count == 0 || Vector2.SqrMagnitude(p - cleaned[cleaned.Count - 1]) > minSq)
+                {
+                    cleaned.Add(p);
+                }
+            }
+            if (cleaned.Count > 2 && Vector2.SqrMagnitude(cleaned[0] - cleaned[cleaned.Count - 1]) <= minSq)
+            {
+                cleaned.RemoveAt(cleaned.Count - 1);
+            }
+            if (cleaned.Count <= 4) return cleaned;
+
+            int bestAntipodal = 0;
+            float bestDistSq = -1f;
+            Vector2 p0 = cleaned[0];
+            for (int i = 1; i < cleaned.Count; i++)
+            {
+                float dSq = Vector2.SqrMagnitude(cleaned[i] - p0);
+                if (dSq > bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestAntipodal = i;
+                }
+            }
+            if (bestAntipodal <= 0 || bestAntipodal >= cleaned.Count - 1)
+            {
+                bestAntipodal = cleaned.Count / 2;
+            }
+
+            List<Vector2> chain1 = new List<Vector2>(bestAntipodal + 1);
+            for (int i = 0; i <= bestAntipodal; i++) chain1.Add(cleaned[i]);
+
+            List<Vector2> chain2 = new List<Vector2>(cleaned.Count - bestAntipodal + 1);
+            for (int i = bestAntipodal; i < cleaned.Count; i++) chain2.Add(cleaned[i]);
+            chain2.Add(cleaned[0]);
+
+            float tol = eps;
+            List<Vector2> result = cleaned;
+            for (int pass = 0; pass < 6; pass++)
+            {
+                List<Vector2> s1 = RunOpenRDP(chain1, tol);
+                List<Vector2> s2 = RunOpenRDP(chain2, tol);
+                List<Vector2> combined = new List<Vector2>(s1.Count + s2.Count);
+                for (int i = 0; i < s1.Count - 1; i++) combined.Add(s1[i]);
+                for (int i = 0; i < s2.Count - 1; i++) combined.Add(s2[i]);
+
+                if (combined.Count >= 3)
+                {
+                    result = combined;
+                    if (result.Count <= maxVerts) break;
+                }
+                tol *= 1.6f;
+            }
+
+            return result;
+        }
+
+        private static List<Vector2> RunOpenRDP(List<Vector2> chain, float tol)
+        {
+            int n = chain.Count;
+            if (n <= 2) return new List<Vector2>(chain);
+
+            bool[] keep = new bool[n];
+            keep[0] = true;
+            keep[n - 1] = true;
+
+            Stack<Vector2Int> stack = new Stack<Vector2Int>(32);
+            stack.Push(new Vector2Int(0, n - 1));
+
+            while (stack.Count > 0)
+            {
+                Vector2Int seg = stack.Pop();
+                int s = seg.x;
+                int e = seg.y;
+                if (e - s <= 1) continue;
+
+                Vector2 a = chain[s];
+                Vector2 b = chain[e];
+                float dx = b.x - a.x;
+                float dy = b.y - a.y;
+                float lenSq = dx * dx + dy * dy;
+                float invLen = lenSq > 1e-20f ? 1f / Mathf.Sqrt(lenSq) : 0f;
+
+                float maxDist = -1f;
+                int maxIdx = -1;
+                for (int k = s + 1; k < e; k++)
+                {
+                    Vector2 p = chain[k];
+                    float dist = invLen > 0f
+                        ? Mathf.Abs((p.x - a.x) * dy - (p.y - a.y) * dx) * invLen
+                        : Vector2.Distance(p, a);
+                    if (dist > maxDist)
+                    {
+                        maxDist = dist;
+                        maxIdx = k;
+                    }
+                }
+
+                if (maxDist > tol && maxIdx > s && maxIdx < e)
+                {
+                    keep[maxIdx] = true;
+                    stack.Push(new Vector2Int(s, maxIdx));
+                    stack.Push(new Vector2Int(maxIdx, e));
+                }
+            }
+
+            List<Vector2> output = new List<Vector2>(n);
+            for (int i = 0; i < n; i++)
+            {
+                if (keep[i]) output.Add(chain[i]);
+            }
+            return output;
+        }
+
+        private static List<Vector2> BridgeHolesIntoOuterPolygon(List<Vector2> outerCCW, List<List<Vector2>> holesCW)
+        {
+            List<Vector2> poly = new List<Vector2>(outerCCW);
+            List<int> holeOrder = new List<int>(holesCW.Count);
+            float[] holeMaxU = new float[holesCW.Count];
+            int[] holeMaxIdx = new int[holesCW.Count];
+
+            for (int h = 0; h < holesCW.Count; h++)
+            {
+                holeOrder.Add(h);
+                List<Vector2> hl = holesCW[h];
+                float bestU = float.MinValue;
+                int bestIdx = 0;
+                for (int i = 0; i < hl.Count; i++)
+                {
+                    if (hl[i].x > bestU)
+                    {
+                        bestU = hl[i].x;
+                        bestIdx = i;
+                    }
+                }
+                holeMaxU[h] = bestU;
+                holeMaxIdx[h] = bestIdx;
+            }
+
+            holeOrder.Sort((a, b) => holeMaxU[b].CompareTo(holeMaxU[a]));
+
+            for (int hi = 0; hi < holeOrder.Count; hi++)
+            {
+                int hIdx = holeOrder[hi];
+                List<Vector2> hole = holesCW[hIdx];
+                if (hole.Count < 3) continue;
+
+                int mIdx = holeMaxIdx[hIdx];
+                Vector2 m = hole[mIdx];
+
+                // Cast horizontal +U ray from rightmost hole vertex M to nearest edge of current polygon
+                float bestX = float.MaxValue;
+                int bestEdge = -1;
+                for (int i = 0; i < poly.Count; i++)
+                {
+                    Vector2 a = poly[i];
+                    Vector2 b = poly[(i + 1) % poly.Count];
+                    if ((a.y <= m.y && b.y > m.y) || (b.y <= m.y && a.y > m.y))
+                    {
+                        float denom = b.y - a.y;
+                        if (Mathf.Abs(denom) > 1e-12f)
+                        {
+                            float ix = a.x + (m.y - a.y) * (b.x - a.x) / denom;
+                            if (ix >= m.x - 1e-7f && ix < bestX)
+                            {
+                                bestX = ix;
+                                bestEdge = i;
+                            }
+                        }
+                    }
+                }
+
+                int pIdx;
+                if (bestEdge < 0)
+                {
+                    float nearestSq = float.MaxValue;
+                    pIdx = 0;
+                    for (int i = 0; i < poly.Count; i++)
+                    {
+                        float dSq = Vector2.SqrMagnitude(poly[i] - m);
+                        if (dSq < nearestSq)
+                        {
+                            nearestSq = dSq;
+                            pIdx = i;
+                        }
+                    }
+                }
+                else
+                {
+                    Vector2 a = poly[bestEdge];
+                    int nextEdgeIdx = (bestEdge + 1) % poly.Count;
+                    Vector2 b = poly[nextEdgeIdx];
+                    int candIdx = a.x >= b.x ? bestEdge : nextEdgeIdx;
+                    Vector2 r = poly[candIdx];
+                    Vector2 hitI = new Vector2(bestX, m.y);
+
+                    int bestQ = -1;
+                    float bestScore = float.MaxValue;
+                    for (int qi = 0; qi < poly.Count; qi++)
+                    {
+                        if (qi == candIdx) continue;
+                        Vector2 q = poly[qi];
+                        if (q.x < m.x - 1e-7f) continue;
+
+                        if (IsPointInsideTriangleUnsorted2D(q, m, hitI, r))
+                        {
+                            float len = Vector2.Distance(q, m);
+                            float sinScore = len > 1e-8f ? Mathf.Abs(q.y - m.y) / len : 0f;
+                            if (sinScore < bestScore)
+                            {
+                                bestScore = sinScore;
+                                bestQ = qi;
+                            }
+                        }
+                    }
+                    pIdx = bestQ >= 0 ? bestQ : candIdx;
+                }
+
+                List<Vector2> spliced = new List<Vector2>(poly.Count + hole.Count + 2);
+                for (int k = 0; k <= pIdx; k++) spliced.Add(poly[k]);
+                for (int k = 0; k < hole.Count; k++) spliced.Add(hole[(mIdx + k) % hole.Count]);
+                spliced.Add(hole[mIdx]);
+                spliced.Add(poly[pIdx]);
+                for (int k = pIdx + 1; k < poly.Count; k++) spliced.Add(poly[k]);
+                poly = spliced;
+            }
+
+            return poly;
+        }
+
+        private static bool IsPointInsideTriangleUnsorted2D(Vector2 p, Vector2 a, Vector2 b, Vector2 c)
+        {
+            float d1 = (p.x - c.x) * (a.y - c.y) - (a.x - c.x) * (p.y - c.y);
+            float d2 = (p.x - a.x) * (b.y - a.y) - (b.x - a.x) * (p.y - a.y);
+            float d3 = (p.x - b.x) * (c.y - b.y) - (c.x - b.x) * (p.y - b.y);
+            bool hasNeg = d1 < -1e-7f || d2 < -1e-7f || d3 < -1e-7f;
+            bool hasPos = d1 > 1e-7f || d2 > 1e-7f || d3 > 1e-7f;
+            return !(hasNeg && hasPos);
+        }
+
+        private static Vector2 ComputeLoopTestPoint(List<Vector2> loop)
+        {
+            if (loop == null || loop.Count == 0) return Vector2.zero;
+            if (loop.Count < 3) return loop[0];
+
+            // Pick a midpoint strictly inside a small non-degenerate ear when available, else vertex 0
             for (int i = 0; i < loop.Count; i++)
             {
-                int curr = loop[i];
-                if (clean.Count == 0 || Vector2.SqrMagnitude(pts2D[curr] - pts2D[clean[clean.Count - 1]]) > minSqDist)
+                Vector2 a = loop[i];
+                Vector2 b = loop[(i + 1) % loop.Count];
+                Vector2 c = loop[(i + 2) % loop.Count];
+                if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 1e-10f)
                 {
-                    clean.Add(curr);
+                    Vector2 mid = (a + b + c) * (1f / 3f);
+                    if (IsPointInPolygon2D(mid, loop)) return mid;
                 }
             }
-            if (clean.Count > 2 && Vector2.SqrMagnitude(pts2D[clean[0]] - pts2D[clean[clean.Count - 1]]) <= minSqDist)
-            {
-                clean.RemoveAt(clean.Count - 1);
-            }
-
-            if (clean.Count <= maxVerts) return clean;
-
-            int step = Mathf.Max(1, clean.Count / maxVerts);
-            List<int> decimated = new List<int>(maxVerts + 2);
-            for (int i = 0; i < clean.Count; i += step)
-            {
-                decimated.Add(clean[i]);
-            }
-            return decimated.Count >= 3 ? decimated : clean;
+            return loop[0];
         }
 
-        private static float ComputeSignedArea2D(List<int> loop, List<Vector2> pts2D)
+        private static bool IsPointInPolygon2D(Vector2 p, List<Vector2> poly)
+        {
+            bool inside = false;
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 a = poly[i];
+                Vector2 b = poly[(i + 1) % n];
+                bool crossesY = (a.y > p.y) != (b.y > p.y);
+                if (crossesY)
+                {
+                    float intersectX = (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x;
+                    if (p.x < intersectX) inside = !inside;
+                }
+            }
+            return inside;
+        }
+
+        private static float ComputeSignedArea2D(List<Vector2> loop)
         {
             float area = 0f;
             int n = loop.Count;
             for (int i = 0; i < n; i++)
             {
-                Vector2 a = pts2D[loop[i]];
-                Vector2 b = pts2D[loop[(i + 1) % n]];
+                Vector2 a = loop[i];
+                Vector2 b = loop[(i + 1) % n];
                 area += (a.x * b.y - b.x * a.y);
             }
             return area * 0.5f;
         }
 
-        private static bool TryEarClipCCW(Vector2[] polygon, List<int> outTris)
+        private static bool TryEarClipCCW(Vector2[] polygon, float sliceSpan, List<int> outTris)
         {
             int n = polygon.Length;
             if (n < 3) return false;
@@ -1805,60 +2476,96 @@ namespace HoloMedAI.Anatomy
                 return true;
             }
 
-            List<int> V = new List<int>(n);
-            for (int i = 0; i < n; i++) V.Add(i);
+            List<int> vList = new List<int>(n);
+            for (int i = 0; i < n; i++) vList.Add(i);
 
-            int maxIters = n * 3;
-            int count = n;
-            int nv = n;
-            int v = nv - 1;
+            float areaEps = (sliceSpan * 1e-7f) * (sliceSpan * 1e-7f);
+            float relaxedAreaEps = -areaEps;
+            float pipEps = -sliceSpan * 1e-8f;
+            float sharedVertSq = (sliceSpan * 1e-8f) * (sliceSpan * 1e-8f);
 
-            while (nv > 2 && maxIters-- > 0)
+            for (int pass = 0; pass < 2 && vList.Count > 2; pass++)
             {
-                if (count-- <= 0) return false;
+                float crossFloor = pass == 0 ? areaEps : relaxedAreaEps;
+                int nv = vList.Count;
+                int count = 2 * nv;
+                int maxIters = nv * 4;
+                int v = nv - 1;
 
-                int u = v; if (nv <= u) u = 0;
-                v = u + 1; if (nv <= v) v = 0;
-                int w = v + 1; if (nv <= w) w = 0;
-
-                if (IsValidEar(polygon, u, v, w, nv, V))
+                while (nv > 2 && maxIters-- > 0)
                 {
-                    outTris.Add(V[u]);
-                    outTris.Add(V[v]);
-                    outTris.Add(V[w]);
-                    V.RemoveAt(v);
-                    nv--;
-                    count = 2 * nv;
+                    if (count-- <= 0) break;
+
+                    int u = v; if (nv <= u) u = 0;
+                    v = u + 1; if (nv <= v) v = 0;
+                    int w = v + 1; if (nv <= w) w = 0;
+
+                    if (IsValidEar(polygon, u, v, w, nv, vList, crossFloor, pipEps, sharedVertSq))
+                    {
+                        outTris.Add(vList[u]);
+                        outTris.Add(vList[v]);
+                        outTris.Add(vList[w]);
+                        vList.RemoveAt(v);
+                        nv--;
+                        count = 2 * nv;
+                    }
                 }
             }
 
-            return outTris.Count >= (n - 2) * 3;
+            // Pass 3 safety closure only if pathological self-intersection left >= 3 residual vertices
+            if (vList.Count >= 3)
+            {
+                for (int i = 1; i + 1 < vList.Count; i++)
+                {
+                    outTris.Add(vList[0]);
+                    outTris.Add(vList[i]);
+                    outTris.Add(vList[i + 1]);
+                }
+                return false;
+            }
+
+            return true;
         }
 
-        private static bool IsValidEar(Vector2[] poly, int u, int v, int w, int n, List<int> V)
+        private static bool IsValidEar(
+            Vector2[] poly,
+            int u,
+            int v,
+            int w,
+            int n,
+            List<int> vList,
+            float crossFloor,
+            float pipEps,
+            float sharedVertSq)
         {
-            Vector2 A = poly[V[u]];
-            Vector2 B = poly[V[v]];
-            Vector2 C = poly[V[w]];
+            Vector2 a = poly[vList[u]];
+            Vector2 b = poly[vList[v]];
+            Vector2 c = poly[vList[w]];
 
-            float cross = (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x);
-            if (cross <= 1e-8f) return false;
+            float cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (cross <= crossFloor) return false;
 
             for (int p = 0; p < n; p++)
             {
                 if (p == u || p == v || p == w) continue;
-                Vector2 P = poly[V[p]];
-                if (PointInTriangle2D(P, A, B, C)) return false;
+                Vector2 pt = poly[vList[p]];
+                if (Vector2.SqrMagnitude(pt - a) <= sharedVertSq ||
+                    Vector2.SqrMagnitude(pt - b) <= sharedVertSq ||
+                    Vector2.SqrMagnitude(pt - c) <= sharedVertSq)
+                {
+                    continue;
+                }
+                if (PointInTriangle2D(pt, a, b, c, pipEps)) return false;
             }
             return true;
         }
 
-        private static bool PointInTriangle2D(Vector2 p, Vector2 a, Vector2 b, Vector2 c)
+        private static bool PointInTriangle2D(Vector2 p, Vector2 a, Vector2 b, Vector2 c, float eps)
         {
             float c1 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
             float c2 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
             float c3 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-            return c1 >= -1e-7f && c2 >= -1e-7f && c3 >= -1e-7f;
+            return c1 >= eps && c2 >= eps && c3 >= eps;
         }
 
         private static bool WasKeyPressedThisFrame(Key inputKey, KeyCode legacyKey)
@@ -1904,6 +2611,16 @@ namespace HoloMedAI.Anatomy
         private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
+        private static bool IsFinite(Quaternion q) =>
+            IsFinite(q.x) && IsFinite(q.y) && IsFinite(q.z) && IsFinite(q.w) &&
+            (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) > 1e-8f;
+
+        private static Quaternion NormalizeSafe(Quaternion q)
+        {
+            if (!IsFinite(q)) return Quaternion.identity;
+            return Quaternion.Normalize(q);
+        }
 
         private static Vector2 GetMouseTopDownNormalized()
         {

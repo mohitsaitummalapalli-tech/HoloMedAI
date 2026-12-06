@@ -207,11 +207,24 @@ namespace HoloMedAI.Anatomy
         private double currentBeatMinAoP = 80.0;
         private bool wasDepolarized;
 
+        public event Action OnVitalsChanged;
+        public bool IsApplyingRemoteSync { get; set; }
+
         // Public Physiological Readouts
         public float TargetHeartRateBPM
         {
             get => targetHeartRateBPM;
-            set { if (IsFinite(value)) targetHeartRateBPM = Mathf.Clamp(value, 30f, 220f); }
+            set
+            {
+                if (!IsFinite(value)) return;
+                float clamped = Mathf.Clamp(value, 30f, 220f);
+                bool changed = Mathf.Abs(clamped - targetHeartRateBPM) > 0.01f;
+                targetHeartRateBPM = clamped;
+                if (changed && !IsApplyingRemoteSync)
+                {
+                    OnVitalsChanged?.Invoke();
+                }
+            }
         }
 
         public float HeartRateBPM => targetHeartRateBPM;
@@ -247,10 +260,10 @@ namespace HoloMedAI.Anatomy
         public string ClinicalStatusSummary { get; private set; } = "Normokalemic | Normal Acid-Base | Normoxic";
 
         // Inspector-accessible biochemical inputs
-        public float PotassiumOutMm { get => potassiumOutMm; set { if (IsFinite(value)) { potassiumOutMm = Mathf.Clamp(value, 1.5f, 10.0f); RecomputeBiochemistryAndRheology(); } } }
-        public float ArterialPH { get => arterialPH; set { if (IsFinite(value)) { arterialPH = Mathf.Clamp(value, 6.8f, 7.8f); RecomputeBiochemistryAndRheology(); } } }
-        public float ArterialPO2MmHg { get => arterialPO2MmHg; set { if (IsFinite(value)) { arterialPO2MmHg = Mathf.Clamp(value, 10f, 600f); RecomputeBiochemistryAndRheology(); } } }
-        public float HemoglobinGPerDl { get => hemoglobinGPerDl; set { if (IsFinite(value)) { hemoglobinGPerDl = Mathf.Clamp(value, 3f, 24f); RecomputeBiochemistryAndRheology(); } } }
+        public float PotassiumOutMm { get => potassiumOutMm; set { if (IsFinite(value)) { potassiumOutMm = Mathf.Clamp(value, 1.5f, 10.0f); RecomputeBiochemistryAndRheology(); if (!IsApplyingRemoteSync) OnVitalsChanged?.Invoke(); } } }
+        public float ArterialPH { get => arterialPH; set { if (IsFinite(value)) { arterialPH = Mathf.Clamp(value, 6.8f, 7.8f); RecomputeBiochemistryAndRheology(); if (!IsApplyingRemoteSync) OnVitalsChanged?.Invoke(); } } }
+        public float ArterialPO2MmHg { get => arterialPO2MmHg; set { if (IsFinite(value)) { arterialPO2MmHg = Mathf.Clamp(value, 10f, 600f); RecomputeBiochemistryAndRheology(); if (!IsApplyingRemoteSync) OnVitalsChanged?.Invoke(); } } }
+        public float HemoglobinGPerDl { get => hemoglobinGPerDl; set { if (IsFinite(value)) { hemoglobinGPerDl = Mathf.Clamp(value, 3f, 24f); RecomputeBiochemistryAndRheology(); if (!IsApplyingRemoteSync) OnVitalsChanged?.Invoke(); } } }
 
         private void Awake()
         {
@@ -316,6 +329,32 @@ namespace HoloMedAI.Anatomy
             if (IsFinite(hemoglobin_gPerdL) && hemoglobin_gPerdL > 0f) hemoglobinGPerDl = Mathf.Clamp(hemoglobin_gPerdL, 3f, 24f);
 
             RecomputeBiochemistryAndRheology();
+            if (!IsApplyingRemoteSync)
+            {
+                OnVitalsChanged?.Invoke();
+            }
+        }
+
+        /// <summary>
+        /// Applies authoritative remote physiological vitals over LAN sync without echoing OnVitalsChanged.
+        /// </summary>
+        public void ApplyRemoteVitals(
+            float bpm = -1f,
+            float potassium_mM = -1f,
+            float pH = -1f,
+            float pO2_mmHg = -1f,
+            float hemoglobin_gPerdL = -1f)
+        {
+            bool prev = IsApplyingRemoteSync;
+            IsApplyingRemoteSync = true;
+            try
+            {
+                ApplyLabValues(bpm, potassium_mM, pH, pO2_mmHg, hemoglobin_gPerdL);
+            }
+            finally
+            {
+                IsApplyingRemoteSync = prev;
+            }
         }
 
         /// <summary>
@@ -334,6 +373,10 @@ namespace HoloMedAI.Anatomy
             hemoglobinGPerDl = 14.5f;
             InitializeSolverSteadyState();
             RecomputeBiochemistryAndRheology();
+            if (!IsApplyingRemoteSync)
+            {
+                OnVitalsChanged?.Invoke();
+            }
         }
 
         private void InitializeSolverSteadyState()
