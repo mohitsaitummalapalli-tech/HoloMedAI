@@ -6,6 +6,8 @@ const MAX_PACKET_BYTES = 16384;
 const MAX_PIECES = 12;
 const LASER_TIMEOUT_SEC = 0.25;
 const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
+const DEFAULT_CLOUD_RELAY_URL = 'wss://holomedai.onrender.com';
+const KEEPALIVE_INTERVAL_MS = 20000;
 
 const dom = {
   canvas: document.getElementById('stage-canvas'),
@@ -42,6 +44,7 @@ const dom = {
 };
 
 function resolveDefaultRelayUrl() {
+  const isHttpsPage = window.location.protocol === 'https:';
   const params = new URLSearchParams(window.location.search);
   const queryRelay = (params.get('relay') || '').trim();
   if (queryRelay.startsWith('ws://') || queryRelay.startsWith('wss://')) {
@@ -60,17 +63,22 @@ function resolveDefaultRelayUrl() {
     // Non-Vite static host
   }
 
-  const saved = window.localStorage.getItem('holomed_relay_url') || '';
-  if (saved.startsWith('ws://') || saved.startsWith('wss://')) {
+  const saved = (window.localStorage.getItem('holomed_relay_url') || '').trim();
+  if (saved.startsWith('wss://') || (!isHttpsPage && saved.startsWith('ws://') && !saved.includes('localhost'))) {
     return saved;
   }
 
-  // Same-origin fallback only when hosted directly by the Python/Node classroom relay
-  if (window.location.host && !window.location.hostname.endsWith('vercel.app')) {
-    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${wsProto}//${window.location.host}`;
+  // Same-origin fallback only when hosted locally over HTTP by Python/Node offline relay
+  if (!isHttpsPage && window.location.host && !window.location.hostname.endsWith('vercel.app')) {
+    return `ws://${window.location.host}`;
   }
-  return '';
+
+  const metaRelay = document.querySelector('meta[name="holomed-relay-url"]')?.getAttribute('content')?.trim() || '';
+  if (metaRelay.startsWith('wss://') || (!isHttpsPage && metaRelay.startsWith('ws://'))) {
+    return metaRelay;
+  }
+
+  return DEFAULT_CLOUD_RELAY_URL;
 }
 
 function finiteNumber(v, fallback) {
@@ -338,6 +346,12 @@ async function loadHeartAssets() {
 const state = {
   ws: null,
   connected: false,
+  connecting: false,
+  wantsConnection: false,
+  reconnectAttempt: 0,
+  reconnectTimerId: null,
+  keepaliveTimerId: null,
+  pendingSession: null,
   relayUrl: '',
   roomCode: '',
   clientId: '',
@@ -369,9 +383,16 @@ function amPresenter() {
 
 function updateClassroomHud() {
   dom.connDot.classList.toggle('online', state.connected);
-  dom.connStatus.textContent = state.connected
-    ? `Connected as ${state.label} (${amPresenter() ? 'Presenter' : 'Observer'})`
-    : 'Offline · Connect to Classroom';
+  dom.connDot.classList.toggle('connecting', !state.connected && state.connecting);
+  if (state.connected) {
+    dom.connStatus.textContent = `Connected as ${state.label} (${amPresenter() ? 'Presenter' : 'Observer'})`;
+  } else if (state.connecting) {
+    dom.connStatus.textContent = state.reconnectAttempt > 0
+      ? `Connecting to Cloud Relay... (waking server, retry ${state.reconnectAttempt})`
+      : 'Connecting to Cloud Relay...';
+  } else {
+    dom.connStatus.textContent = 'Offline · Connect to Classroom';
+  }
 
   dom.roomCodeLabel.textContent = state.roomCode || '------';
   dom.bpmReadout.textContent = String(Math.round(state.bpm));
@@ -433,6 +454,124 @@ function sendWsMessage(obj) {
   state.ws.send(raw);
 }
 
+function clearReconnectTimer() {
+  if (state.reconnectTimerId !== null) {
+    window.clearTimeout(state.reconnectTimerId);
+    state.reconnectTimerId = null;
+  }
+}
+
+function stopKeepalive() {
+  if (state.keepaliveTimerId !== null) {
+    window.clearInterval(state.keepaliveTimerId);
+    state.keepaliveTimerId = null;
+  }
+}
+
+function scheduleReconnect() {
+  clearReconnectTimer();
+  if (!state.wantsConnection || !state.pendingSession) {
+    state.connecting = false;
+    updateClassroomHud();
+    return;
+  }
+
+  state.reconnectAttempt += 1;
+  state.connecting = true;
+  if (state.reconnectAttempt >= 6) {
+    showLobbyError(`Cloud relay at ${state.relayUrl} is still starting or unreachable — retrying automatically...`);
+  }
+  updateClassroomHud();
+
+  const delayMs = Math.min(8000, Math.round(1200 * Math.pow(1.45, Math.min(state.reconnectAttempt - 1, 5))));
+  state.reconnectTimerId = window.setTimeout(() => {
+    state.reconnectTimerId = null;
+    if (state.wantsConnection && state.pendingSession) {
+      openRelaySocket();
+    }
+  }, delayMs);
+}
+
+function openRelaySocket() {
+  const session = state.pendingSession;
+  if (!session) return;
+
+  stopKeepalive();
+  if (state.ws) {
+    const prev = state.ws;
+    state.ws = null;
+    try {
+      prev.close();
+    } catch {
+      // Ignore
+    }
+  }
+
+  state.relayUrl = session.relayUrl;
+  state.connecting = true;
+  state.connected = false;
+  updateClassroomHud();
+
+  const ws = new WebSocket(session.relayUrl);
+  state.ws = ws;
+
+  ws.addEventListener('open', () => {
+    if (state.ws !== ws) return;
+    clearReconnectTimer();
+    state.reconnectAttempt = 0;
+    state.connecting = false;
+    state.connected = true;
+    hideLobbyError();
+    updateClassroomHud();
+
+    const rejoinExisting = Boolean(state.roomCode && ROOM_CODE_RE.test(state.roomCode));
+    const roomToUse = rejoinExisting ? state.roomCode : session.roomCode;
+    const shouldCreate = !rejoinExisting && session.create;
+    sendWsMessage({
+      type: shouldCreate ? 'CREATE_ROOM' : 'JOIN_ROOM',
+      room: roomToUse,
+      role: session.create ? 'teacher' : 'student',
+      name: (session.name || '').trim() || (session.create ? 'Web Teacher' : 'Web Student'),
+      clientType: 'web',
+    });
+
+    state.keepaliveTimerId = window.setInterval(() => {
+      if (state.ws === ws && ws.readyState === WebSocket.OPEN) {
+        sendWsMessage({ type: 'PING', ts: Date.now() });
+      }
+    }, KEEPALIVE_INTERVAL_MS);
+  });
+
+  ws.addEventListener('message', (evt) => {
+    if (state.ws !== ws || typeof evt.data !== 'string') return;
+    if (new TextEncoder().encode(evt.data).length > MAX_PACKET_BYTES) return;
+
+    let msg;
+    try {
+      msg = JSON.parse(evt.data);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+    handleIncomingRelayMessage(msg);
+  });
+
+  ws.addEventListener('close', () => {
+    if (state.ws !== ws) return;
+    state.ws = null;
+    stopKeepalive();
+    state.connected = false;
+    scheduleReconnect();
+  });
+
+  ws.addEventListener('error', () => {
+    if (state.ws !== ws) return;
+    stopKeepalive();
+    state.connected = false;
+    updateClassroomHud();
+  });
+}
+
 function connectToClassroom({ relayUrl, roomCode, name, create }) {
   const cleanUrl = (relayUrl || '').trim();
   if (!cleanUrl.startsWith('ws://') && !cleanUrl.startsWith('wss://')) {
@@ -448,55 +587,12 @@ function connectToClassroom({ relayUrl, roomCode, name, create }) {
 
   window.localStorage.setItem('holomed_relay_url', cleanUrl);
   hideLobbyError();
-
-  if (state.ws) {
-    try {
-      state.ws.close();
-    } catch {
-      // Ignore
-    }
-    state.ws = null;
-  }
-
-  state.relayUrl = cleanUrl;
-  const ws = new WebSocket(cleanUrl);
-  state.ws = ws;
-
-  ws.addEventListener('open', () => {
-    state.connected = true;
-    sendWsMessage({
-      type: create ? 'CREATE_ROOM' : 'JOIN_ROOM',
-      room: normalizedCode,
-      role: create ? 'teacher' : 'student',
-      name: (name || '').trim() || (create ? 'Web Teacher' : 'Web Student'),
-      clientType: 'web',
-    });
-  });
-
-  ws.addEventListener('message', (evt) => {
-    if (typeof evt.data !== 'string') return;
-    if (new TextEncoder().encode(evt.data).length > MAX_PACKET_BYTES) return;
-
-    let msg;
-    try {
-      msg = JSON.parse(evt.data);
-    } catch {
-      return;
-    }
-    if (!msg || typeof msg !== 'object') return;
-    handleIncomingRelayMessage(msg);
-  });
-
-  ws.addEventListener('close', () => {
-    state.connected = false;
-    updateClassroomHud();
-  });
-
-  ws.addEventListener('error', () => {
-    showLobbyError(`Could not reach WebSocket relay at ${cleanUrl}`);
-    state.connected = false;
-    updateClassroomHud();
-  });
+  clearReconnectTimer();
+  state.wantsConnection = true;
+  state.reconnectAttempt = 0;
+  state.roomCode = normalizedCode;
+  state.pendingSession = { relayUrl: cleanUrl, roomCode: normalizedCode, name, create };
+  openRelaySocket();
 }
 
 function handleIncomingRelayMessage(msg) {

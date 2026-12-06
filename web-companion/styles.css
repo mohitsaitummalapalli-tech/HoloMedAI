@@ -94,6 +94,11 @@ body,
   box-shadow: 0 0 12px rgba(16, 185, 129, 0.9);
 }
 
+.pulse-dot.connecting {
+  background: #F59E0B;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.9);
+}
+
 .brand-title {
   font-size: 13px;
   font-weight: 700;

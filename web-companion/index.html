@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="holomed-relay-url" content="wss://holomedai.onrender.com" />
   <title>HoloMed AI · 3D Surgical Classroom</title>
   <link rel="stylesheet" href="./styles.css" />
   <script type="importmap">
@@ -120,10 +121,10 @@
           </label>
 
           <details class="relay-details">
-            <summary>Relay Server URL (Auto-detected)</summary>
+            <summary>Cloud Relay URL (Default: wss://holomedai.onrender.com)</summary>
             <label class="field">
               <span>WebSocket Relay (`ws://` or `wss://`)</span>
-              <input id="input-relay" type="url" placeholder="wss://your-holomed-relay.onrender.com" />
+              <input id="input-relay" type="url" placeholder="wss://holomedai.onrender.com" />
             </label>
           </details>
         </div>

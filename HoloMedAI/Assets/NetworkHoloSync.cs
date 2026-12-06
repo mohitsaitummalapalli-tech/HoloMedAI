@@ -174,8 +174,12 @@ namespace HoloMedAI.Networking
         private const int MaxPiecesPerUdpChunk = 8;
         private const string DiscoveryHeader = "HOLOMED_HOST";
         private const string DiscoveryVersion = "v1";
+        private const string DefaultCloudRelayUrl = "wss://holomedai.onrender.com";
+        private const string DefaultCloudWebUrl = "https://holomedai-web-companion.vercel.app";
         private const string DefaultLocalRelayUrl = "ws://127.0.0.1:8080";
         private const string RoomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+        public static string DefaultLocalOfflineRelayUrl => DefaultLocalRelayUrl;
 
         [Serializable]
         private class CloudJoinOutbound
@@ -775,7 +779,7 @@ namespace HoloMedAI.Networking
         }
 
         /// <summary>
-        /// Resolves the WebSocket relay URL from Inspector config, HOLOMED_RELAY_URL env var, .env file, or local fallback.
+        /// Resolves the WebSocket relay URL from Inspector config, HOLOMED_RELAY_URL env var, .env file, or production Render default.
         /// </summary>
         public string ResolveDefaultRelayUrl()
         {
@@ -785,7 +789,20 @@ namespace HoloMedAI.Networking
 
             string dotEnvUrl = ReadDotEnvValue("HOLOMED_RELAY_URL");
             if (!string.IsNullOrWhiteSpace(dotEnvUrl)) return dotEnvUrl;
-            return DefaultLocalRelayUrl;
+            return DefaultCloudRelayUrl;
+        }
+
+        /// <summary>
+        /// Resolves the companion Web URL from HOLOMED_WEB_URL env var, .env file, or production Vercel default.
+        /// </summary>
+        public static string ResolveDefaultWebUrl()
+        {
+            string envUrl = Environment.GetEnvironmentVariable("HOLOMED_WEB_URL");
+            if (!string.IsNullOrWhiteSpace(envUrl)) return envUrl.Trim();
+
+            string dotEnvUrl = ReadDotEnvValue("HOLOMED_WEB_URL");
+            if (!string.IsNullOrWhiteSpace(dotEnvUrl)) return dotEnvUrl;
+            return DefaultCloudWebUrl;
         }
 
         public static string GenerateRoomCode()
@@ -831,32 +848,20 @@ namespace HoloMedAI.Networking
         public static string BuildJoinUrl(string relayWsUrl, string roomCode)
         {
             if (string.IsNullOrEmpty(roomCode)) return string.Empty;
-            string webOverride = Environment.GetEnvironmentVariable("HOLOMED_WEB_URL");
-            if (string.IsNullOrWhiteSpace(webOverride))
-            {
-                webOverride = ReadDotEnvValue("HOLOMED_WEB_URL");
-            }
-            if (!string.IsNullOrWhiteSpace(webOverride))
-            {
-                string sep = webOverride.Contains("?") ? "&" : "?";
-                return $"{webOverride.Trim().TrimEnd('/')}{sep}room={roomCode}";
-            }
 
-            if (Uri.TryCreate(string.IsNullOrWhiteSpace(relayWsUrl) ? DefaultLocalRelayUrl : relayWsUrl, UriKind.Absolute, out Uri uri))
+            if (Uri.TryCreate(string.IsNullOrWhiteSpace(relayWsUrl) ? DefaultCloudRelayUrl : relayWsUrl, UriKind.Absolute, out Uri uri) &&
+                (string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal) ||
+                 string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
             {
-                string httpScheme = string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
-                string host = uri.Host;
-                if (string.Equals(host, "127.0.0.1", StringComparison.Ordinal) ||
-                    string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-                {
-                    string lanIp = ResolvePrimaryLanIPv4();
-                    if (!string.IsNullOrEmpty(lanIp)) host = lanIp;
-                }
+                string lanIp = ResolvePrimaryLanIPv4();
+                string offlineHost = !string.IsNullOrEmpty(lanIp) ? lanIp : uri.Host;
                 string portPart = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
-                return $"{httpScheme}://{host}{portPart}/?room={roomCode}";
+                return $"http://{offlineHost}{portPart}/?room={roomCode}";
             }
 
-            return $"?room={roomCode}";
+            string webBase = ResolveDefaultWebUrl().Trim().TrimEnd('/');
+            string sep = webBase.Contains("?") ? "&" : "?";
+            return $"{webBase}{sep}room={roomCode}";
         }
 
         /// <summary>
@@ -2778,39 +2783,74 @@ namespace HoloMedAI.Networking
 
         private async Task RunCloudClassroomSessionAsync(Uri wsUri, string roomCode, bool isTeacher, CancellationToken ct)
         {
-            ClientWebSocket ws = new ClientWebSocket();
-            webSocket = ws;
-
-            try
+            int attempt = 0;
+            while (wsActive && !ct.IsCancellationRequested)
             {
-                await ws.ConnectAsync(wsUri, ct);
-                wsConnected = true;
+                ClientWebSocket ws = new ClientWebSocket();
+                webSocket = ws;
 
-                EnqueueCloudMessage(new CloudJoinOutbound
+                try
                 {
-                    type = "JOIN_ROOM",
-                    room = roomCode,
-                    role = isTeacher ? "teacher" : "student",
-                    name = string.IsNullOrWhiteSpace(localClientName) ? "Unity Studio" : localClientName,
-                    clientType = "unity"
-                });
+                    ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                }
+                catch { }
 
-                Task sendTask = WsSendLoopAsync(ws, ct);
-                Task recvTask = WsReceiveLoopAsync(ws, ct);
-                await Task.WhenAll(sendTask, recvTask);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                logQueue.Enqueue($"[HoloMed Classroom] WebSocket disconnected: {ex.Message}");
-            }
-            finally
-            {
-                wsConnected = false;
-                try { ws.Dispose(); } catch { }
-                if (ReferenceEquals(webSocket, ws)) webSocket = null;
+                try
+                {
+                    if (attempt == 0)
+                    {
+                        logQueue.Enqueue($"[HoloMed Classroom] Connecting to Cloud Relay ({wsUri.Host})...");
+                    }
+                    else
+                    {
+                        logQueue.Enqueue($"[HoloMed Classroom] Reconnecting to Cloud Relay (attempt {attempt + 1})...");
+                    }
+
+                    await ws.ConnectAsync(wsUri, ct);
+                    wsConnected = true;
+                    attempt = 0;
+                    logQueue.Enqueue($"[HoloMed Classroom] Connected to {wsUri.Host} | Room: {roomCode}");
+
+                    EnqueueCloudMessage(new CloudJoinOutbound
+                    {
+                        type = "JOIN_ROOM",
+                        room = roomCode,
+                        role = isTeacher ? "teacher" : "student",
+                        name = string.IsNullOrWhiteSpace(localClientName) ? "Unity Studio" : localClientName,
+                        clientType = "unity"
+                    });
+
+                    Task sendTask = WsSendLoopAsync(ws, ct);
+                    Task recvTask = WsReceiveLoopAsync(ws, ct);
+                    await Task.WhenAll(sendTask, recvTask);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logQueue.Enqueue($"[HoloMed Classroom] Cloud Relay notice: {ex.Message}");
+                }
+                finally
+                {
+                    wsConnected = false;
+                    try { ws.Dispose(); } catch { }
+                    if (ReferenceEquals(webSocket, ws)) webSocket = null;
+                }
+
+                if (!wsActive || ct.IsCancellationRequested) break;
+
+                attempt++;
+                int backoffMs = Math.Min(8000, (int)(1500 * Math.Pow(1.45, Math.Min(attempt - 1, 5))));
+                try
+                {
+                    await Task.Delay(backoffMs, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
 

@@ -173,21 +173,12 @@ namespace HoloMedAI.EditorTools
             if (netSync == null) return;
 
             string relayUrl = netSync.ResolveDefaultRelayUrl();
-            if (IsLocalRelayUrl(relayUrl, out int port) && !IsLocalPortOpen(port))
-            {
-                if (!EnsureLocalPythonRelayRunning(port))
-                {
-                    Debug.LogError("[HoloMedClassroom] Failed to start local backend/classroom_relay.py.");
-                    return;
-                }
-            }
-
             string roomCode = netSync.StartCloudClassroom(relayUrl, string.Empty, isTeacher: true);
             if (string.IsNullOrEmpty(roomCode)) return;
 
             string joinUrl = netSync.CurrentShareUrl;
             EditorGUIUtility.systemCopyBuffer = joinUrl;
-            Debug.Log($"<color=#00F0FF>[HoloMedClassroom]</color> Live Room Ready -> Code: <b>{roomCode}</b> | Relay: {relayUrl} | Join Link (copied to clipboard): {joinUrl}");
+            Debug.Log($"<color=#00F0FF>[HoloMedClassroom]</color> Cloud Room Ready -> Code: <b>{roomCode}</b> | Relay: {relayUrl} | Clickable Join Link (copied to clipboard): {joinUrl}");
         }
 
         [MenuItem("HoloMed/Classroom/Join Classroom Room (From Clipboard Code)", false, 61)]
@@ -215,7 +206,37 @@ namespace HoloMedAI.EditorTools
             Debug.Log($"<color=#22D3EE>[HoloMedClassroom]</color> Joining Room <b>{roomCode}</b> via {relayUrl} as Student...");
         }
 
-        [MenuItem("HoloMed/Classroom/Stop Live Classroom", false, 62)]
+        [MenuItem("HoloMed/Classroom/Start Offline Local Classroom (No Internet)", false, 62)]
+        public static void StartOfflineLocalClassroom()
+        {
+            if (!Application.isPlaying)
+            {
+                Debug.LogWarning("[HoloMedClassroom] Start Offline Local Classroom runs in Play Mode.");
+                return;
+            }
+
+            NetworkHoloSync netSync = ResolveOrAttachSync();
+            if (netSync == null) return;
+
+            string relayUrl = NetworkHoloSync.DefaultLocalOfflineRelayUrl;
+            if (IsLocalRelayUrl(relayUrl, out int port) && !IsLocalPortOpen(port))
+            {
+                if (!EnsureLocalPythonRelayRunning(port))
+                {
+                    Debug.LogError("[HoloMedClassroom] Failed to start local backend/classroom_relay.py.");
+                    return;
+                }
+            }
+
+            string roomCode = netSync.StartCloudClassroom(relayUrl, string.Empty, isTeacher: true);
+            if (string.IsNullOrEmpty(roomCode)) return;
+
+            string joinUrl = netSync.CurrentShareUrl;
+            EditorGUIUtility.systemCopyBuffer = joinUrl;
+            Debug.Log($"<color=#00F0FF>[HoloMedClassroom]</color> Offline Local Room Ready -> Code: <b>{roomCode}</b> | Local Relay: {relayUrl} | LAN Join Link (copied to clipboard): {joinUrl}");
+        }
+
+        [MenuItem("HoloMed/Classroom/Stop Live Classroom", false, 63)]
         public static void StopLiveClassroom()
         {
             NetworkHoloSync netSync = UnityEngine.Object.FindAnyObjectByType<NetworkHoloSync>();
